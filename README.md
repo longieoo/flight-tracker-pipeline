@@ -10,9 +10,10 @@ Dự án được thiết kế theo nguyên tắc **Zero Vendor Lock-in ($0 bề
 * **Lõi mã nguồn mở chạy trọn đời ($0/tháng):** Python Extractor → Local / LocalStack S3 Parquet Lake → **DuckDB (UTC)** → **dbt Core** → **Aviation AI/ML** → **Streamlit Command Center** + **GitHub Actions & GitHub Pages**.
 * **Cloud Data Warehouse mở rộng (Optional Dual-Sync):** Hỗ trợ đồng bộ trực tiếp lên **Snowflake Cloud** (`RSA Key-Pair Auth`, `PUT/COPY INTO`, `GEOGRAPHY` / `ST_INTERSECTS`, **Uber H3**) khi bật `ENABLE_SNOWFLAKE_SYNC=true`. Khi tắt hoặc hết trial, chỉ cần `ENABLE_SNOWFLAKE_SYNC=false` (hoặc `--no-snowflake`), toàn bộ pipeline, test, ML và dashboard vẫn hoạt động 100% trên DuckDB.
 
-🌐 **Tài liệu & Giám sát trực tuyến (GitHub Pages):**
-* **dbt Docs & Lineage Graph:** https://longieoo.github.io/flight-tracker-pipeline/
-* **Data Observability Report:** https://longieoo.github.io/flight-tracker-pipeline/observability.html
+🌐 **Demo & Giám sát trực tuyến ($0 Cloud Hosting):**
+* **Live Aviation Command Center (Streamlit Cloud):** https://flight-tracker-pipeline.streamlit.app
+* **dbt Docs & Lineage Graph (GitHub Pages):** https://longieoo.github.io/flight-tracker-pipeline/
+* **Data Observability Report (GitHub Pages):** https://longieoo.github.io/flight-tracker-pipeline/observability.html
 
 ---
 

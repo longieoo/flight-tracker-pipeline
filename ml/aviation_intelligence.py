@@ -292,7 +292,10 @@ def build_trajectory_training_data(
     return pd.DataFrame(rows)
 
 
-def train_and_select_eta_model(train_df: pd.DataFrame) -> tuple[Any, str, pd.DataFrame]:
+def train_and_select_eta_model(
+    train_df: pd.DataFrame,
+    data_source: str = "DUCKDB.TRANSFORMED.fct_flight_states",
+) -> tuple[Any, str, pd.DataFrame]:
     """Đánh giá Baseline vs Ridge vs GradientBoosting theo GroupShuffleSplit (flight_session_id)."""
     now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
     metric_cols = [
@@ -365,7 +368,7 @@ def train_and_select_eta_model(train_df: pd.DataFrame) -> tuple[Any, str, pd.Dat
                 "val_mae_kmh": round(mae, 3),
                 "val_rmse_kmh": round(rmse, 3),
                 "val_r2": round(r2, 4),
-                "data_source": "TRANSFORMED.fct_flight_states",
+                "data_source": data_source,
                 "trained_at_utc": now_utc,
             }
         )
@@ -385,6 +388,7 @@ def predict_flight_eta_with_metrics(
     df_flights: pd.DataFrame,
     df_weather: pd.DataFrame,
     df_history: pd.DataFrame | None = None,
+    data_source: str = "DUCKDB.TRANSFORMED.fct_flight_states",
 ) -> tuple[pd.DataFrame, Any, pd.DataFrame]:
     """Dự đoán khoảng cách còn lại và ETA (UTC) bằng mô hình vận tốc học từ dữ liệu thật."""
     cols = [
@@ -405,7 +409,7 @@ def predict_flight_eta_with_metrics(
         if df_history is not None and not df_history.empty
         else pd.DataFrame()
     )
-    model, model_name, metrics_df = train_and_select_eta_model(train_df)
+    model, model_name, metrics_df = train_and_select_eta_model(train_df, data_source=data_source)
 
     if df_flights.empty:
         return pd.DataFrame(columns=cols), model, metrics_df
@@ -651,6 +655,34 @@ def _write_ml_to_snowflake(
         con.close()
 
 
+def _load_snowflake_ml_history(limit_rows: int = 100000) -> pd.DataFrame:
+    """Nạp lịch sử quỹ đạo đa ngày trực tiếp từ Real Cloud Snowflake (hữu ích cho CI/GitHub Actions)."""
+    con = get_snowflake_connection()
+    try:
+        cur = con.cursor()
+        cur.execute(
+            f"""
+            SELECT
+                icao24, flight_session_id, arrival_airport_icao, observation_time,
+                latitude, longitude, altitude_feet, velocity_kmh, vertical_rate_mps, on_ground
+            FROM (
+                SELECT
+                    icao24, flight_session_id, arrival_airport_icao, observation_time,
+                    latitude, longitude, altitude_feet, velocity_kmh, vertical_rate_mps, on_ground
+                FROM FLIGHT_TRACKER_DB.TRANSFORMED.FCT_FLIGHT_STATES
+                ORDER BY observation_time DESC
+                LIMIT {int(limit_rows)}
+            )
+            ORDER BY flight_session_id, observation_time
+            """
+        )
+        cols = [desc[0].lower() for desc in cur.description]
+        rows = cur.fetchall()
+        return pd.DataFrame(rows, columns=cols)
+    finally:
+        con.close()
+
+
 def run_aviation_ml(duckdb_path: Path | None = None, sync_snowflake: bool = False) -> dict[str, Any]:
     """Chạy đầy đủ pipeline ML trên lịch sử thực tế và đồng bộ Snowflake nếu được bật."""
     with track_stage("aviation_ml", logger) as metrics:
@@ -675,9 +707,20 @@ def run_aviation_ml(duckdb_path: Path | None = None, sync_snowflake: bool = Fals
             except Exception:
                 df_weather = pd.DataFrame(columns=["airport_icao", "flight_category"])
 
+            data_source = "DUCKDB.TRANSFORMED.fct_flight_states"
+            if sync_snowflake:
+                try:
+                    sf_history = _load_snowflake_ml_history()
+                    if len(sf_history) >= len(df_history) and not sf_history.empty:
+                        df_history = sf_history
+                        data_source = "SNOWFLAKE.TRANSFORMED.FCT_FLIGHT_STATES"
+                        logger.info("ML HISTORY: Sử dụng %d bản ghi lịch sử tích lũy từ Snowflake Cloud.", len(df_history))
+                except Exception as exc:
+                    logger.warning("Không đọc được lịch sử ML từ Snowflake (%s), dùng DuckDB.", exc)
+
             anomalies, phase_models = detect_flight_anomalies_with_models(df_flights, df_history=df_history)
             etas, eta_model, metrics_df = predict_flight_eta_with_metrics(
-                df_flights, df_weather, df_history=df_history
+                df_flights, df_weather, df_history=df_history, data_source=data_source
             )
 
             for table_name, df_val in (

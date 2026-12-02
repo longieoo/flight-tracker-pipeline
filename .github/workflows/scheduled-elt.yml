@@ -3,7 +3,7 @@ name: Scheduled Aviation ELT & Observability Snapshot
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 */6 * * *"
+    - cron: "0 */3 * * *"
 
 jobs:
   run-elt-pipeline:
@@ -36,7 +36,7 @@ jobs:
           DBT_ENV_SECRET_SNOWFLAKE_DATABASE: ${{ secrets.SNOWFLAKE_DATABASE }}
           DBT_ENV_SECRET_SNOWFLAKE_SCHEMA: ${{ secrets.SNOWFLAKE_SCHEMA }}
         run: |
-          python run_pipeline.py --snapshots 1
+          python run_pipeline.py --snapshots 3 --snapshot-delay 25
           python scripts/generate_observability_report.py --out-dir _site
 
       - name: Upload Observability HTML & Run Metrics

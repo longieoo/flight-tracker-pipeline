@@ -24,6 +24,20 @@ from warehouse_loader import get_duckdb_path, get_snowflake_connection  # noqa: 
 load_env_file()
 
 
+def _hydrate_env_from_streamlit_secrets() -> None:
+    """Nạp secrets từ Streamlit Community Cloud vào os.environ nếu chưa được cấu hình."""
+    try:
+        items = list(st.secrets.items())
+    except Exception:
+        return
+    for key, val in items:
+        if isinstance(val, str) and val.strip():
+            os.environ.setdefault(str(key), val.strip())
+
+
+_hydrate_env_from_streamlit_secrets()
+
+
 def _has_snowflake_config() -> bool:
     return bool(
         os.getenv("DBT_ENV_SECRET_SNOWFLAKE_ACCOUNT", "").strip()
@@ -99,7 +113,7 @@ def _flight_rgba(row: pd.Series, alert_icaos: set[str], anom_icaos: set[str]) ->
 
 def main() -> None:
     st.set_page_config(
-        page_title="Aviation Command Center - Modern Data Stack v3.2",
+        page_title="Aviation Command Center - Modern Data Stack v3.5",
         page_icon="✈️",
         layout="wide",
     )
@@ -115,9 +129,11 @@ def main() -> None:
     if sf_available:
         mode_options.append(f"Snowflake Cloud ({os.getenv('DBT_ENV_SECRET_SNOWFLAKE_ACCOUNT')})")
 
+    default_idx = 1 if (not db_path.is_file() and sf_available) else 0
+
     with st.sidebar:
         st.header("🗄️ Kho Dữ liệu Đang Kết nối")
-        source_mode = st.radio("Chọn Warehouse phục vụ UI:", mode_options, index=0)
+        source_mode = st.radio("Chọn Warehouse phục vụ UI:", mode_options, index=default_idx)
 
         st.divider()
         st.header("⚡ Điều phối Pipeline")

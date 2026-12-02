@@ -5,9 +5,21 @@ on:
   schedule:
     - cron: "0 */3 * * *"
 
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
 jobs:
   run-elt-pipeline:
     runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -37,7 +49,14 @@ jobs:
           DBT_ENV_SECRET_SNOWFLAKE_SCHEMA: ${{ secrets.SNOWFLAKE_SCHEMA }}
         run: |
           python run_pipeline.py --snapshots 3 --snapshot-delay 25
+          mkdir -p _site
+          for f in index.html manifest.json catalog.json; do
+            if [ -f "flight_dbt/target/$f" ]; then
+              cp "flight_dbt/target/$f" "_site/$f"
+            fi
+          done
           python scripts/generate_observability_report.py --out-dir _site
+          test -f _site/index.html && test -f _site/observability.html
 
       - name: Upload Observability HTML & Run Metrics
         if: always()
@@ -48,3 +67,12 @@ jobs:
             _site/observability.html
             data/metrics/
           retention-days: 14
+
+      - name: Upload GitHub Pages Artifact (Live dbt Docs + Observability)
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy Live Observability & dbt Docs to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

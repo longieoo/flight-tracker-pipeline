@@ -40,6 +40,27 @@ def _fetch_health_row(duckdb_path: Path) -> dict[str, Any]:
             return {}
 
 
+def _fetch_ml_metrics(duckdb_path: Path) -> list[dict[str, Any]]:
+    if not duckdb_path.exists():
+        return []
+    with duckdb.connect(str(duckdb_path), read_only=True) as con:
+        con.execute("SET TimeZone = 'UTC'")
+        try:
+            rel = con.execute(
+                """
+                SELECT
+                    model_name, is_selected, train_rows, val_rows,
+                    val_mae_kmh, val_rmse_kmh, val_r2, data_source
+                FROM TRANSFORMED.ML_MODEL_METRICS
+                ORDER BY val_mae_kmh
+                """
+            )
+            cols = [desc[0].lower() for desc in rel.description]
+            return [dict(zip(cols, r)) for r in rel.fetchall()]
+        except Exception:
+            return []
+
+
 def generate_observability_report(
     out_dir: Path,
     target_dir: Path | None = None,
@@ -53,6 +74,7 @@ def generate_observability_report(
     manifest = _load_json(dbt_target / "manifest.json")
     run_results = _load_json(dbt_target / "run_results.json")
     health = _fetch_health_row(db_file)
+    ml_rows = _fetch_ml_metrics(db_file)
 
     nodes: dict[str, Any] = manifest.get("nodes", {})
     models = [n for n in nodes.values() if n.get("resource_type") == "model"]
@@ -100,6 +122,39 @@ def generate_observability_report(
         ("Fact States", f"{health.get('total_fact_states', 0):,}"),
         ("3D SIGMET Alerts", f"{health.get('total_weather_alerts', 0):,}"),
     ]
+
+    ml_section_html = ""
+    if ml_rows:
+        total_segments = int(ml_rows[0].get("train_rows") or 0) + int(ml_rows[0].get("val_rows") or 0)
+        best_mae = min(float(r.get("val_mae_kmh") or 0.0) for r in ml_rows)
+        r2_vals = [float(r["val_r2"]) for r in ml_rows if r.get("val_r2") is not None]
+        best_r2 = max(r2_vals) if r2_vals else 0.0
+        cards.extend(
+            [
+                ("ML Trajectory Segments", f"{total_segments:,}"),
+                ("Best ML Val MAE / R²", f"{best_mae:.2f} km/h | R² {best_r2:.4f}"),
+            ]
+        )
+        ml_tr_list = []
+        for r in ml_rows:
+            sel_badge = "<span class='badge ok'>SELECTED</span>" if r.get("is_selected") else "<span class='badge'>BENCHMARK</span>"
+            segs = f"{int(r.get('train_rows') or 0):,} / {int(r.get('val_rows') or 0):,}"
+            mae_str = f"{float(r['val_mae_kmh']):.3f}" if r.get("val_mae_kmh") is not None else "N/A"
+            rmse_str = f"{float(r['val_rmse_kmh']):.3f}" if r.get("val_rmse_kmh") is not None else "N/A"
+            r2_str = f"{float(r['val_r2']):.4f}" if r.get("val_r2") is not None else "N/A"
+            ml_tr_list.append(
+                f"<tr><td><code>{html.escape(str(r.get('model_name', '')))}</code></td>"
+                f"<td>{sel_badge}</td><td>{segs}</td><td>{mae_str}</td><td>{rmse_str}</td>"
+                f"<td>{r2_str}</td><td><code>{html.escape(str(r.get('data_source', '')))}</code></td></tr>"
+            )
+        ml_section_html = f"""
+    <section class="panel">
+      <h2>Aviation AI/ML Model Comparison (ML_MODEL_METRICS)</h2>
+      <table>
+        <thead><tr><th>Model</th><th>Status</th><th>Train / Val Segments</th><th>Val MAE (km/h)</th><th>Val RMSE (km/h)</th><th>Val R²</th><th>Data Source</th></tr></thead>
+        <tbody>{"".join(ml_tr_list)}</tbody>
+      </table>
+    </section>"""
 
     cards_html = "\n".join(
         f"<div class='card'><div class='label'>{html.escape(k)}</div><div class='val'>{html.escape(v)}</div></div>"
@@ -163,7 +218,7 @@ def generate_observability_report(
     </header>
 
     <section class="grid">{cards_html}</section>
-
+    {ml_section_html}
     <section class="panel">
       <h2>Enforced dbt Model Contracts ({len(contracted_models)})</h2>
       <div>{contracts_pills or "<span class='sub'>No contracts detected</span>"}</div>

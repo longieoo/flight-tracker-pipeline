@@ -584,3 +584,369 @@ def test_airflow_dags_ast_and_schedule() -> None:
     assert "max_active_runs=1" in journeys_text
     assert "max_active_runs=1" in main_text
     assert "*/2 * * * *" in main_text
+
+
+def test_load_env_file_parse_bbox_and_synthetic_parquet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text("# comment\nFOO_TEST_VAR=\"hello_world\"\nBAR_TEST_VAR='123'\n", encoding="utf-8")
+    monkeypatch.delenv("FOO_TEST_VAR", raising=False)
+    monkeypatch.delenv("BAR_TEST_VAR", raising=False)
+    flight_extractor.load_env_file(env_file)
+    assert os.environ["FOO_TEST_VAR"] == "hello_world"
+    assert os.environ["BAR_TEST_VAR"] == "123"
+
+    assert flight_extractor.parse_bbox("") == {}
+    assert flight_extractor.parse_bbox("0, 95, 30, 130") == {"lamin": 0.0, "lomin": 95.0, "lamax": 30.0, "lomax": 130.0}
+    with pytest.raises(ValueError):
+        flight_extractor.parse_bbox("0,95,30")
+
+    synth = flight_extractor._build_synthetic_states()
+    assert len(synth) == 8
+    assert all(r["is_synthetic"] is True for r in synth)
+    synth[0]["sensors"] = [101, 102]
+    pq_bytes = flight_extractor._states_to_parquet_bytes(synth)
+    assert len(pq_bytes) > 100
+
+
+def test_opensky_token_and_fetch_states_mocked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("STORAGE_BACKEND", "local")
+    monkeypatch.setenv("STRICT_EXTRACTOR", "false")
+    monkeypatch.delenv("OPENSKY_CLIENT_ID", raising=False)
+    monkeypatch.delenv("OPENSKY_CLIENT_SECRET", raising=False)
+    assert flight_extractor.get_opensky_token(tmp_path / "cache" / "tok.json") is None
+
+    monkeypatch.setenv("OPENSKY_CLIENT_ID", "cid")
+    monkeypatch.setenv("OPENSKY_CLIENT_SECRET", "csec")
+    cache_file = tmp_path / "cache" / "tok.json"
+
+    class FakeResp:
+        def __init__(self, status_code: int, payload: Any) -> None:
+            self.status_code = status_code
+            self._payload = payload
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                raise flight_extractor.RequestException(f"HTTP {self.status_code}")
+
+        def json(self) -> Any:
+            return self._payload
+
+    monkeypatch.setattr(
+        flight_extractor.requests,
+        "post",
+        lambda *a, **kw: FakeResp(200, {"access_token": "tok-abc", "expires_in": 600}),
+    )
+    tok1 = flight_extractor.get_opensky_token(cache_file)
+    assert tok1 == "tok-abc"
+    assert cache_file.is_file()
+    # Hit cache on second call
+    monkeypatch.setattr(flight_extractor.requests, "post", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("no POST")))
+    assert flight_extractor.get_opensky_token(cache_file) == "tok-abc"
+
+    # Corrupt cache + auth error falls back to anonymous when non-strict
+    cache_file.write_text("{bad-json", encoding="utf-8")
+    monkeypatch.setattr(
+        flight_extractor.requests,
+        "post",
+        lambda *a, **kw: (_ for _ in ()).throw(flight_extractor.RequestException("auth down")),
+    )
+    assert flight_extractor.get_opensky_token(cache_file) is None
+
+    # 401 retry succeeds anonymously
+    calls = {"n": 0}
+    sample_vec = ["888001", "HVN250 ", "Vietnam", 1761213000, 1761213005, 105.84, 21.02, 4200.0, False, 195.0, 180.0, 2.0, None, 4250.0, "1000", False, 0, 4]
+
+    def fake_get_states(*a: Any, **kw: Any) -> FakeResp:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return FakeResp(401, {})
+        return FakeResp(200, {"states": [sample_vec]})
+
+    monkeypatch.setattr(flight_extractor.requests, "get", fake_get_states)
+    res = flight_extractor.fetch_states_and_upload(token="expired-tok", cache_path=cache_file)
+    assert calls["n"] == 2
+    assert len(res) == 1
+    assert res[0]["icao24"] == "888001"
+    assert res[0]["is_synthetic"] is False
+
+    # Network failure falls back to synthetic when ALLOW_SYNTHETIC_FALLBACK=true
+    monkeypatch.setenv("ALLOW_SYNTHETIC_FALLBACK", "true")
+    monkeypatch.setattr(
+        flight_extractor.requests,
+        "get",
+        lambda *a, **kw: (_ for _ in ()).throw(flight_extractor.RequestException("offline")),
+    )
+    fallback_res = flight_extractor.fetch_states_and_upload(token=None, cache_path=cache_file)
+    assert len(fallback_res) == 8
+    assert fallback_res[0]["is_synthetic"] is True
+
+
+def test_fetch_reference_datasets_and_journeys_mocked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("STORAGE_BACKEND", "local")
+    monkeypatch.setenv("STRICT_EXTRACTOR", "false")
+
+    class FakeBytesResp:
+        def __init__(self, status_code: int, content: bytes = b"", payload: Any = None) -> None:
+            self.status_code = status_code
+            self.content = content
+            self._payload = payload
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                raise RuntimeError(f"HTTP {self.status_code}")
+
+        def json(self) -> Any:
+            return self._payload
+
+    def fake_get(url: str, **kwargs: Any) -> FakeBytesResp:
+        if "flights/all" in url:
+            return FakeBytesResp(200, payload=[{"icao24": "888001", "callsign": "HVN250", "estDepartureAirport": "VVNB", "estArrivalAirport": "VVTS"}])
+        if "adsbdb.com" in url:
+            return FakeBytesResp(404, payload={})
+        return FakeBytesResp(200, content=b"id,name\n" + b"x" * 120)
+
+    monkeypatch.setattr(flight_extractor.requests, "get", fake_get)
+    saved = flight_extractor.fetch_reference_datasets(force=True)
+    assert len(saved) == len(flight_extractor.REFERENCE_URLS)
+    # Reuses cached files on second call
+    saved2 = flight_extractor.fetch_reference_datasets(force=False)
+    assert len(saved2) == len(flight_extractor.REFERENCE_URLS)
+
+    # Save a states file so _load_latest_states finds it cleanly
+    flight_extractor.save_artifact(
+        "bronze/states/dt=2026-12-02/hour=13/states_20261202_130000_000.json",
+        json.dumps([{"icao24": "888001", "callsign": "HVN250", "latitude": 21.0, "longitude": 105.8, "time_position": 1761213000}]),
+    )
+    loaded_states = flight_extractor._load_latest_states()
+    assert len(loaded_states) == 1
+
+    journeys = flight_extractor.get_flight_journeys(token="tok-123", latest_states=loaded_states)
+    assert len(journeys) == 1
+    assert journeys[0]["estArrivalAirport"] == "VVTS"
+
+
+def test_observability_sentry_and_error_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import types
+
+    import observability
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(observability, "_SENTRY_INITIALIZED", False)
+    monkeypatch.delenv("SENTRY_DSN", raising=False)
+    assert observability.init_sentry_if_configured() is False
+
+    captured_init: dict[str, Any] = {}
+    fake_sentry = types.SimpleNamespace(init=lambda **kw: captured_init.update(kw))
+    monkeypatch.setitem(sys.modules, "sentry_sdk", fake_sentry)
+    monkeypatch.setenv("SENTRY_DSN", "https://public@example.ingest.sentry.io/1")
+    assert observability.init_sentry_if_configured() is True
+    assert captured_init["environment"] == "local"
+    assert observability.init_sentry_if_configured() is True
+
+    with pytest.raises(RuntimeError, match="boom"):
+        with observability.track_stage("unit_err_stage", flight_extractor.logger):
+            raise RuntimeError("boom")
+
+    metrics_lines = observability.get_metrics_file().read_text(encoding="utf-8").splitlines()
+    assert any('"status": "error"' in line and "unit_err_stage" in line for line in metrics_lines)
+
+
+def test_ml_snowflake_history_and_writer_mocked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    hist_rows = []
+    base_ts = datetime(2026, 12, 2, 8, 0, 0)
+    for s_idx in range(6):
+        sess = f"sficao{s_idx}_S1"
+        for step in range(4):
+            hist_rows.append(
+                (
+                    f"sficao{s_idx}",
+                    sess,
+                    "VVTS",
+                    pd.Timestamp(base_ts) + pd.Timedelta(minutes=step * 2),
+                    14.0 + step * 0.12,
+                    106.0,
+                    30000.0,
+                    750.0,
+                    0.0,
+                    False,
+                )
+            )
+
+    class FakeCursor:
+        def __init__(self) -> None:
+            self.description = [
+                ("ICAO24",),
+                ("FLIGHT_SESSION_ID",),
+                ("ARRIVAL_AIRPORT_ICAO",),
+                ("OBSERVATION_TIME",),
+                ("LATITUDE",),
+                ("LONGITUDE",),
+                ("ALTITUDE_FEET",),
+                ("VELOCITY_KMH",),
+                ("VERTICAL_RATE_MPS",),
+                ("ON_GROUND",),
+            ]
+            self.executed: list[str] = []
+            self.batches: list[int] = []
+
+        def execute(self, sql: str) -> None:
+            self.executed.append(sql)
+
+        def executemany(self, sql: str, rows: list[Any]) -> None:
+            self.executed.append(sql)
+            self.batches.append(len(rows))
+
+        def fetchall(self) -> list[tuple[Any, ...]]:
+            return hist_rows
+
+    class FakeConn:
+        def __init__(self) -> None:
+            self.cur = FakeCursor()
+            self.closed = False
+
+        def cursor(self) -> FakeCursor:
+            return self.cur
+
+        def close(self) -> None:
+            self.closed = True
+
+    fake_conns: list[FakeConn] = []
+
+    def fake_get_sf() -> FakeConn:
+        c = FakeConn()
+        fake_conns.append(c)
+        return c
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(aviation_intelligence, "get_snowflake_connection", fake_get_sf)
+
+    # Minimal DuckDB with required tables so run_aviation_ml runs full sync_snowflake path
+    db_path = tmp_path / "ml_sf.duckdb"
+    with duckdb.connect(str(db_path)) as con:
+        con.execute("CREATE SCHEMA IF NOT EXISTS TRANSFORMED")
+        con.execute(
+            """
+            CREATE TABLE TRANSFORMED.flights_enriched AS
+            SELECT
+                'sficao0' AS icao24, 'HVN100' AS callsign, 'Vietnam Airlines' AS airline_name,
+                'A321' AS aircraft_model, false AS on_ground, 30000.0 AS altitude_feet,
+                750.0 AS velocity_kmh, 0.0 AS vertical_rate_mps, '1000' AS squawk,
+                16.0 AS latitude, 107.0 AS longitude, 'VVNB' AS departure_icao,
+                'VVTS' AS arrival_icao, 10.8188 AS arrival_lat, 106.652 AS arrival_lon
+            """
+        )
+        con.execute(
+            """
+            CREATE TABLE TRANSFORMED.fct_flight_states AS
+            SELECT
+                'sficao0' AS icao24, 'sficao0_S1' AS flight_session_id, 'VVTS' AS arrival_airport_icao,
+                TIMESTAMP '2026-12-02 08:00:00' AS observation_time, 14.0 AS latitude,
+                106.0 AS longitude, 30000.0 AS altitude_feet, 750.0 AS velocity_kmh,
+                0.0 AS vertical_rate_mps, false AS on_ground
+            """
+        )
+        con.execute("CREATE TABLE TRANSFORMED.mart_airport_weather AS SELECT 'VVTS' AS airport_icao, 'VFR' AS flight_category")
+
+    result = aviation_intelligence.run_aviation_ml(duckdb_path=db_path, sync_snowflake=True)
+    assert result["airborne_scored"] == 1
+    assert result["eta_predicted"] == 1
+    assert len(fake_conns) == 2
+    assert all(c.closed for c in fake_conns)
+    assert sum(fake_conns[1].cur.batches) >= 5  # anomalies + eta + 3 model metrics
+
+    with duckdb.connect(str(db_path), read_only=True) as con:
+        sources = {r[0] for r in con.execute("SELECT DISTINCT data_source FROM TRANSFORMED.ML_MODEL_METRICS").fetchall()}
+        assert sources == {"SNOWFLAKE.TRANSFORMED.FCT_FLIGHT_STATES"}
+
+
+def test_warehouse_loader_snowflake_mocked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import types
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem_bytes = priv.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    monkeypatch.setenv("DBT_ENV_SECRET_SNOWFLAKE_ACCOUNT", "TEST-ACC")
+    monkeypatch.setenv("DBT_ENV_SECRET_SNOWFLAKE_USER", "TEST_USER")
+    monkeypatch.setenv("DBT_ENV_SECRET_SNOWFLAKE_PRIVATE_KEY", pem_bytes.decode("utf-8").replace("\n", "\\n"))
+    monkeypatch.delenv("DBT_ENV_SECRET_SNOWFLAKE_PRIVATE_KEY_PATH", raising=False)
+
+    data_dir = tmp_path / "data"
+    raw_dir = data_dir / "raw"
+    (raw_dir / "bronze" / "states" / "dt=2026-12-02" / "hour=13").mkdir(parents=True)
+    (raw_dir / "bronze" / "states" / "dt=2026-12-02" / "hour=13" / "states_20261202_130000_000.json").write_text(
+        json.dumps([{"icao24": "888001"}]), encoding="utf-8"
+    )
+    (raw_dir / "reference-data").mkdir(parents=True)
+    (raw_dir / "reference-data" / "countries.csv").write_text("id,code\n1,VN\n", encoding="utf-8")
+
+    executed_sql: list[str] = []
+
+    class FakeSfCur:
+        def __init__(self) -> None:
+            self._last_sql = ""
+
+        def execute(self, sql: str, params: Any = None) -> None:
+            self._last_sql = sql
+            executed_sql.append(sql.strip())
+
+        def fetchall(self) -> list[tuple[Any, ...]]:
+            return []
+
+        def fetchone(self) -> tuple[Any, ...]:
+            return (1,)
+
+    class FakeSfConn:
+        def __init__(self) -> None:
+            self.closed = False
+
+        def cursor(self) -> FakeSfCur:
+            return FakeSfCur()
+
+        def close(self) -> None:
+            self.closed = True
+
+    fake_conn = FakeSfConn()
+    connect_calls: list[dict[str, Any]] = []
+    fake_sf_pkg = types.SimpleNamespace(
+        connector=types.SimpleNamespace(connect=lambda **kw: (connect_calls.append(kw) or fake_conn))
+    )
+    monkeypatch.setitem(sys.modules, "snowflake", fake_sf_pkg)
+    monkeypatch.setitem(sys.modules, "snowflake.connector", fake_sf_pkg.connector)
+
+    summary = warehouse_loader.sync_to_snowflake(data_dir=data_dir)
+    assert connect_calls and connect_calls[0]["account"] == "TEST-ACC"
+    assert summary["json_files_ingested"]["FLIGHTS_RAW"] == 1
+    assert summary["reference_tables_updated"] == ["COUNTRIES_RAW"]
+    assert any("COPY INTO FLIGHT_TRACKER_DB.RAW.FLIGHTS_RAW" in s for s in executed_sql)
+    assert fake_conn.closed is True
+
+
+def test_dashboard_helpers_and_streamlit_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    dash_dir = PROJECT_ROOT / "dashboard"
+    if str(dash_dir) not in sys.path:
+        sys.path.insert(0, str(dash_dir))
+    import app as dash_app
+
+    monkeypatch.delenv("TEST_CLOUD_SECRET_KEY", raising=False)
+    monkeypatch.setattr(dash_app.st, "secrets", {"TEST_CLOUD_SECRET_KEY": "  secret_val  "})
+    dash_app._hydrate_env_from_streamlit_secrets()
+    assert os.environ["TEST_CLOUD_SECRET_KEY"] == "secret_val"
+
+    monkeypatch.setenv("DBT_ENV_SECRET_SNOWFLAKE_ACCOUNT", "LOGRBIS-FF02421")
+    monkeypatch.setenv("DBT_ENV_SECRET_SNOWFLAKE_PRIVATE_KEY", "pem")
+    assert dash_app._has_snowflake_config() is True
+
+    assert dash_app._severity_rgba("CRITICAL") == [220, 38, 38, 105]
+    assert dash_app._metar_rgba("IFR") == [249, 115, 22, 230]
+    row = pd.Series({"icao24": "888001", "on_ground": False, "altitude_feet": 34000.0})
+    assert dash_app._flight_rgba(row, set(), {"888001"}) == [217, 70, 239, 250]
+    assert dash_app._flight_rgba(row, {"888001"}, set()) == [239, 68, 68, 245]
+    assert dash_app._flight_rgba(row, set(), set()) == [56, 189, 248, 220]

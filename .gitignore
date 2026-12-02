@@ -1,0 +1,43 @@
+# dbt artifacts
+target/
+dbt_packages/
+logs/ 
+
+# Python cache & artifacts
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+env/
+
+# Airflow specific
+airflow/logs/ 
+airflow/*.pid
+airflow/airflow-webserver.pid
+airflow/airflow-scheduler.pid
+
+# Secrets & Cache
+extractor/token.json
+extractor/.cache/
+.env
+*.p8
+*.pem
+*.key
+
+# Local Data Lake, Models & Warehouse
+data/
+*.duckdb
+*.duckdb.wal
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+_site/
+
+# IDE / OS files
+.vscode/
+.idea/
+*.DS_Store
+Thumbs.db

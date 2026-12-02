@@ -1,0 +1,68 @@
+version: 2
+
+models:
+  - name: stg_flight_positions
+    description: "Lịch sử từng điểm vị trí chuyến bay đã làm phẳng từ FLIGHTS_RAW (UTC chuẩn)."
+    columns:
+      - name: icao24
+        tests: [not_null]
+      - name: observation_time
+        tests: [not_null]
+      - name: latitude
+        tests: [not_null]
+      - name: longitude
+        tests: [not_null]
+
+  - name: stg_flights
+    description: "Trạng thái mới nhất của mỗi tàu bay đang hoạt động."
+    columns:
+      - name: icao24
+        tests: [unique, not_null]
+
+  - name: stg_flights_journey
+    description: "Hành trình (điểm đi/đến) mới nhất cho mỗi tàu bay."
+    columns:
+      - name: icao24
+        tests: [unique, not_null]
+
+  - name: stg_aircraft
+    description: "Danh mục tàu bay đã chuẩn hóa và khử trùng theo icao24."
+    columns:
+      - name: icao24
+        tests: [unique, not_null]
+
+  - name: stg_airlines
+    description: "Danh mục hãng hàng không đang hoạt động theo mã ICAO 3 ký tự duy nhất."
+    columns:
+      - name: icao_code
+        tests: [unique, not_null]
+
+  - name: stg_airports
+    description: "Danh mục sân bay đang hoạt động đã làm giàu quốc gia/khu vực và khử trùng theo icao_code."
+    columns:
+      - name: icao_code
+        tests: [unique, not_null]
+
+  - name: stg_countries
+    description: "Danh mục quốc gia theo mã ISO."
+    columns:
+      - name: country_code
+        tests: [unique, not_null]
+
+  - name: stg_regions
+    description: "Danh mục khu vực hành chính theo mã ISO region."
+    columns:
+      - name: region_code
+        tests: [unique, not_null]
+
+  - name: stg_weather_sigmet
+    description: "Các vùng cảnh báo thời tiết nguy hiểm International SIGMET từ AviationWeather.gov."
+    columns:
+      - name: sigmet_id
+        tests: [unique, not_null]
+
+  - name: stg_weather_metar
+    description: "Bản tin thời tiết sân bay METAR mới nhất."
+    columns:
+      - name: airport_icao
+        tests: [unique, not_null]

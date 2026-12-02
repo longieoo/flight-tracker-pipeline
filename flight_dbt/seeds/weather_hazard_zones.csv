@@ -1,0 +1,5 @@
+zone_id,zone_name,hazard_type,severity,min_alt_ft,max_alt_ft,description,polygon_geojson
+VN_NORTH_SIGMET,Vùng Giông & Nhiễu động Bắc Bộ (SIGMET VVNB),Thunderstorm / Turbulence,HIGH,0,42000,Khu vực đối lưu mạnh bao phủ Hà Nội - Hải Phòng - Quảng Ninh - Vịnh Bắc Bộ,"[[104.3,21.3],[105.6,20.0],[107.5,20.3],[107.8,21.6],[106.3,22.2],[104.8,22.0],[104.3,21.3]]"
+EAST_SEA_TROPICAL,Vùng Áp thấp Nhiệt đới Giữa Biển Đông,Tropical Depression / Severe Icing,CRITICAL,0,45000,Vùng gió giật mạnh và mây dông dày đặc khu vực giữa Biển Đông,"[[108.5,13.0],[115.0,13.0],[115.0,18.5],[108.5,18.5],[108.5,13.0]]"
+VN_SOUTH_CONVECTIVE,Vùng Mây Đối lưu Nam Bộ - Côn Đảo,Convective Storm,MEDIUM,0,40000,Cụm mây đối lưu ảnh hưởng hành lang tiếp cận Tân Sơn Nhất (VVTS),"[[105.0,8.5],[108.5,8.5],[108.5,11.8],[105.0,11.8],[105.0,8.5]]"
+MALACCA_TURBULENCE,Hành lang Nhiễu động Eo biển Malacca - Singapore,Clear Air Turbulence,MEDIUM,18000,43000,Vùng nhiễu động tầng cao (CAT) khu vực tiếp cận Singapore - Kuala Lumpur,"[[99.5,0.5],[104.8,0.5],[104.8,4.5],[99.5,4.5],[99.5,0.5]]"

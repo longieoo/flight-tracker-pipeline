@@ -1,0 +1,206 @@
+"""Tạo báo cáo Data Observability & dbt Test Health dạng HTML tĩnh (Zero-Lock-in, GitHub Pages ready)."""
+
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import duckdb
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+EXTRACTOR_DIR = PROJECT_ROOT / "extractor"
+if str(EXTRACTOR_DIR) not in sys.path:
+    sys.path.insert(0, str(EXTRACTOR_DIR))
+
+from warehouse_loader import get_duckdb_path  # noqa: E402
+
+
+def _load_json(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _fetch_health_row(duckdb_path: Path) -> dict[str, Any]:
+    if not duckdb_path.exists():
+        return {}
+    with duckdb.connect(str(duckdb_path), read_only=True) as con:
+        con.execute("SET TimeZone = 'UTC'")
+        try:
+            rel = con.execute("SELECT * FROM TRANSFORMED.mart_pipeline_health LIMIT 1")
+            cols = [desc[0].lower() for desc in rel.description]
+            row = rel.fetchone()
+            return dict(zip(cols, row)) if row else {}
+        except Exception:
+            return {}
+
+
+def generate_observability_report(
+    out_dir: Path,
+    target_dir: Path | None = None,
+    duckdb_path: Path | None = None,
+    repo_url: str = "https://github.com/longieoo/flight-tracker-pipeline",
+) -> Path:
+    dbt_target = target_dir or (PROJECT_ROOT / "flight_dbt" / "target")
+    db_file = duckdb_path or get_duckdb_path()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    manifest = _load_json(dbt_target / "manifest.json")
+    run_results = _load_json(dbt_target / "run_results.json")
+    health = _fetch_health_row(db_file)
+
+    nodes: dict[str, Any] = manifest.get("nodes", {})
+    models = [n for n in nodes.values() if n.get("resource_type") == "model"]
+    tests = [n for n in nodes.values() if n.get("resource_type") == "test"]
+    snapshots = [n for n in nodes.values() if n.get("resource_type") == "snapshot"]
+    contracted_models = [
+        m.get("name", "")
+        for m in models
+        if (m.get("config") or {}).get("contract", {}).get("enforced") is True
+    ]
+
+    results = run_results.get("results", [])
+    passed_cnt = sum(1 for r in results if r.get("status") in {"pass", "success"})
+    failed_cnt = sum(1 for r in results if r.get("status") in {"fail", "error"})
+    warn_cnt = sum(1 for r in results if r.get("status") == "warn")
+    total_results = len(results)
+
+    rows_html = []
+    for res in sorted(results, key=lambda x: float(x.get("execution_time") or 0.0), reverse=True)[:40]:
+        uid = str(res.get("unique_id", ""))
+        node_meta = nodes.get(uid, {})
+        name = html.escape(str(node_meta.get("name") or uid.split(".")[-1]))
+        rtype = html.escape(str(node_meta.get("resource_type") or "node"))
+        status = html.escape(str(res.get("status", "unknown")).upper())
+        exec_s = f"{float(res.get('execution_time') or 0.0):.3f}s"
+        badge_cls = "ok" if res.get("status") in {"pass", "success"} else ("warn" if res.get("status") == "warn" else "err")
+        rows_html.append(
+            f"<tr><td>{name}</td><td><code>{rtype}</code></td>"
+            f"<td><span class='badge {badge_cls}'>{status}</span></td><td>{exec_s}</td></tr>"
+        )
+
+    health_status = str(health.get("health_status", "HEALTHY" if failed_cnt == 0 else "DEGRADED"))
+    status_cls = "ok" if health_status == "HEALTHY" else ("warn" if health_status == "WARN" else "err")
+    generated_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+    cards = [
+        ("Pipeline Health", health_status),
+        ("dbt Models", f"{len(models)}"),
+        ("Enforced Contracts", f"{len(contracted_models)}"),
+        ("SCD2 Snapshots", f"{len(snapshots)}"),
+        ("Configured Tests", f"{len(tests)}"),
+        ("Last Run Results", f"{passed_cnt}/{total_results} PASS ({failed_cnt} fail, {warn_cnt} warn)"),
+        ("Flights Enriched", f"{health.get('total_flights', 0):,}"),
+        ("Verified Routes %", f"{health.get('verified_route_pct', 0)}%"),
+        ("Fact States", f"{health.get('total_fact_states', 0):,}"),
+        ("3D SIGMET Alerts", f"{health.get('total_weather_alerts', 0):,}"),
+    ]
+
+    cards_html = "\n".join(
+        f"<div class='card'><div class='label'>{html.escape(k)}</div><div class='val'>{html.escape(v)}</div></div>"
+        for k, v in cards
+    )
+    contracts_pills = " ".join(f"<span class='pill'>{html.escape(name)}</span>" for name in sorted(contracted_models))
+
+    page = f"""<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Flight Tracker - Data Observability Report</title>
+  <style>
+    :root {{
+      --bg: #0b1020; --panel: #131b31; --border: #233154; --text: #e6ecf8;
+      --muted: #93a4c8; --accent: #38bdf8; --ok: #22c55e; --warn: #f59e0b; --err: #ef4444;
+    }}
+    * {{ box-sizing: border-box; }}
+    body {{
+      margin: 0; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.5; padding: 28px;
+    }}
+    .wrap {{ max-width: 1120px; margin: 0 auto; }}
+    header {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 24px; }}
+    h1 {{ margin: 0; font-size: 1.65rem; }}
+    .sub {{ color: var(--muted); font-size: 0.92rem; margin-top: 4px; }}
+    .nav a {{
+      display: inline-block; padding: 8px 14px; border-radius: 8px; text-decoration: none;
+      color: var(--text); background: var(--panel); border: 1px solid var(--border); margin-left: 8px; font-size: 0.9rem;
+    }}
+    .nav a:hover {{ border-color: var(--accent); color: var(--accent); }}
+    .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 14px; margin-bottom: 24px; }}
+    .card {{ background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }}
+    .label {{ color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: .04em; }}
+    .val {{ font-size: 1.3rem; font-weight: 700; margin-top: 4px; }}
+    .panel {{ background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 20px; }}
+    h2 {{ margin: 0 0 12px 0; font-size: 1.1rem; }}
+    .pill {{ display: inline-block; padding: 4px 10px; border-radius: 999px; background: rgba(56, 189, 248, .15); color: var(--accent); font-size: 0.85rem; margin: 2px 6px 2px 0; border: 1px solid rgba(56, 189, 248, .35); }}
+    .badge {{ padding: 2px 8px; border-radius: 6px; font-size: 0.78rem; font-weight: 600; }}
+    .badge.ok {{ background: rgba(34, 197, 94, .18); color: var(--ok); }}
+    .badge.warn {{ background: rgba(245, 158, 11, .18); color: var(--warn); }}
+    .badge.err {{ background: rgba(239, 68, 68, .18); color: var(--err); }}
+    table {{ width: 100%; border-collapse: collapse; font-size: 0.9rem; }}
+    th, td {{ text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }}
+    th {{ color: var(--muted); font-weight: 600; }}
+    code {{ color: var(--accent); }}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Flight Tracker - Data Observability Report <span class="badge {status_cls}">{html.escape(health_status)}</span></h1>
+        <div class="sub">Generated: {html.escape(generated_utc)} | Snapshot UTC: {html.escape(str(health.get("checked_at_utc", "N/A")))}</div>
+      </div>
+      <div class="nav">
+        <a href="./index.html">dbt Docs &amp; Lineage Graph</a>
+        <a href="{html.escape(repo_url)}" target="_blank" rel="noopener">GitHub Repository</a>
+      </div>
+    </header>
+
+    <section class="grid">{cards_html}</section>
+
+    <section class="panel">
+      <h2>Enforced dbt Model Contracts ({len(contracted_models)})</h2>
+      <div>{contracts_pills or "<span class='sub'>No contracts detected</span>"}</div>
+    </section>
+
+    <section class="panel">
+      <h2>Top Execution Breakdown (run_results.json)</h2>
+      <table>
+        <thead><tr><th>Node</th><th>Type</th><th>Status</th><th>Duration</th></tr></thead>
+        <tbody>
+          {"".join(rows_html) if rows_html else "<tr><td colspan='4'>Chưa có run_results.json</td></tr>"}
+        </tbody>
+      </table>
+    </section>
+  </div>
+</body>
+</html>
+"""
+    out_file = out_dir / "observability.html"
+    out_file.write_text(page, encoding="utf-8")
+    return out_file
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Tạo báo cáo Data Observability HTML tĩnh.")
+    parser.add_argument("--out-dir", type=Path, default=PROJECT_ROOT / "_site")
+    parser.add_argument("--target-dir", type=Path, default=PROJECT_ROOT / "flight_dbt" / "target")
+    parser.add_argument("--duckdb-path", type=Path, default=None)
+    args = parser.parse_args()
+
+    out_file = generate_observability_report(
+        out_dir=args.out_dir,
+        target_dir=args.target_dir,
+        duckdb_path=args.duckdb_path,
+    )
+    print(f"Đã tạo báo cáo Observability tại: {out_file}")
+
+
+if __name__ == "__main__":
+    main()

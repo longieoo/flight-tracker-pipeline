@@ -1,0 +1,50 @@
+name: Scheduled Aviation ELT & Observability Snapshot
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 */6 * * *"
+
+jobs:
+  run-elt-pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Execute Live ELT Pipeline (Zero-Lock-in DuckDB + Optional Snowflake Sync)
+        env:
+          STORAGE_BACKEND: local
+          STRICT_EXTRACTOR: "false"
+          OPENSKY_CLIENT_ID: ${{ secrets.OPENSKY_CLIENT_ID }}
+          OPENSKY_CLIENT_SECRET: ${{ secrets.OPENSKY_CLIENT_SECRET }}
+          ENABLE_SNOWFLAKE_SYNC: ${{ vars.ENABLE_SNOWFLAKE_SYNC || 'false' }}
+          DBT_ENV_SECRET_SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+          DBT_ENV_SECRET_SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+          DBT_ENV_SECRET_SNOWFLAKE_PRIVATE_KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}
+          DBT_ENV_SECRET_SNOWFLAKE_ROLE: ${{ secrets.SNOWFLAKE_ROLE }}
+          DBT_ENV_SECRET_SNOWFLAKE_WAREHOUSE: ${{ secrets.SNOWFLAKE_WAREHOUSE }}
+          DBT_ENV_SECRET_SNOWFLAKE_DATABASE: ${{ secrets.SNOWFLAKE_DATABASE }}
+          DBT_ENV_SECRET_SNOWFLAKE_SCHEMA: ${{ secrets.SNOWFLAKE_SCHEMA }}
+        run: |
+          python run_pipeline.py --snapshots 1
+          python scripts/generate_observability_report.py --out-dir _site
+
+      - name: Upload Observability HTML & Run Metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: elt-observability-report
+          path: |
+            _site/observability.html
+            data/metrics/
+          retention-days: 14

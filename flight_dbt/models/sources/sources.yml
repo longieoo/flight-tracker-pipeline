@@ -1,0 +1,52 @@
+version: 2
+
+sources:
+  - name: raw_data
+    schema: "{{ env_var('DBT_RAW_SCHEMA', 'RAW') }}"
+    description: "Schema chứa dữ liệu thô (Snowflake VARIANT/CSV hoặc DuckDB JSON/CSV)."
+    tables:
+      - name: FLIGHTS_RAW
+        description: "Dữ liệu JSON thô từ API states/all (vị trí, tốc độ, độ cao)."
+        loaded_at_field: LOAD_TIMESTAMP
+        freshness:
+          warn_after: {count: 120, period: minute}
+          error_after: {count: 1440, period: minute}
+
+      - name: FLIGHTS_JOURNEY_RAW
+        description: "Dữ liệu JSON thô từ API flights/all và ADSBdb (hành trình)."
+        loaded_at_field: LOAD_TIMESTAMP
+        freshness:
+          warn_after: {count: 180, period: minute}
+          error_after: {count: 1440, period: minute}
+
+      - name: WEATHER_SIGMET_RAW
+        description: "Dữ liệu GeoJSON International SIGMET live từ AviationWeather.gov."
+        loaded_at_field: LOAD_TIMESTAMP
+        freshness:
+          warn_after: {count: 120, period: minute}
+          error_after: {count: 1440, period: minute}
+
+      - name: WEATHER_METAR_RAW
+        description: "Dữ liệu METAR thời tiết sân bay live từ AviationWeather.gov."
+        loaded_at_field: LOAD_TIMESTAMP
+        freshness:
+          warn_after: {count: 120, period: minute}
+          error_after: {count: 1440, period: minute}
+
+      - name: AIRPORTS_RAW
+        description: "Dữ liệu tham chiếu sân bay từ OurAirports."
+
+      - name: AIRCRAFT_RAW
+        description: "Dữ liệu tham chiếu tàu bay (OpenSky Metadata / ADSBdb)."
+
+      - name: AIRLINES_RAW
+        description: "Dữ liệu tham chiếu hãng hàng không từ OpenFlights."
+
+      - name: COUNTRIES_RAW
+        description: "Dữ liệu tham chiếu quốc gia từ OurAirports."
+
+      - name: REGIONS_RAW
+        description: "Dữ liệu tham chiếu khu vực hành chính từ OurAirports."
+
+      - name: RUNWAYS_RAW
+        description: "Dữ liệu tham chiếu đường băng từ OurAirports."

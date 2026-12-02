@@ -1,0 +1,23 @@
+{
+  "name": "Flight Tracker Modern Data Stack",
+  "image": "mcr.microsoft.com/devcontainers/python:1-3.12-bullseye",
+  "postCreateCommand": "pip install --upgrade pip && pip install -r requirements.txt ruff pytest-cov",
+  "forwardPorts": [8501, 8080],
+  "portsAttributes": {
+    "8501": {
+      "label": "Aviation Command Center (Streamlit)"
+    },
+    "8080": {
+      "label": "dbt Docs Lineage"
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "charliermarsh.ruff",
+        "innoverio.vscode-dbt-power-user"
+      ]
+    }
+  }
+}

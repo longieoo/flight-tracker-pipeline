@@ -1,0 +1,381 @@
+"""Bộ kiểm thử tự động v3.0 cho Flight Tracker Modern Data Stack & Aviation AI."""
+
+from __future__ import annotations
+
+import ast
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import duckdb
+import pandas as pd
+import pytest
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+EXTRACTOR_DIR = PROJECT_ROOT / "extractor"
+ML_DIR = PROJECT_ROOT / "ml"
+DBT_DIR = PROJECT_ROOT / "flight_dbt"
+
+for p in (EXTRACTOR_DIR, ML_DIR):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+import aviation_intelligence  # noqa: E402
+import flight_extractor  # noqa: E402
+import warehouse_loader  # noqa: E402
+
+
+def test_normalize_state_vector_17_and_18_columns() -> None:
+    vec17 = [
+        "888123",
+        " HVN250  ",
+        "Vietnam",
+        1761213180,
+        1761213185,
+        105.84,
+        21.02,
+        4200.0,
+        False,
+        195.0,
+        180.0,
+        2.5,
+        None,
+        4250.0,
+        "1000",
+        False,
+        0,
+    ]
+    rec17 = flight_extractor.normalize_state_vector(vec17, is_synthetic=False)
+    assert rec17["icao24"] == "888123"
+    assert rec17["callsign"] == "HVN250"
+    assert rec17["category"] is None
+    assert rec17["is_synthetic"] is False
+
+    rec18 = flight_extractor.normalize_state_vector(vec17 + [4], is_synthetic=True)
+    assert rec18["category"] == 4
+    assert rec18["is_synthetic"] is True
+
+
+def test_no_hardcoded_secrets_in_source() -> None:
+    extractor_src = (EXTRACTOR_DIR / "flight_extractor.py").read_text(encoding="utf-8")
+    main_src = (EXTRACTOR_DIR / "main.py").read_text(encoding="utf-8")
+    dag_src = (PROJECT_ROOT / "airflow" / "dags" / "dag_main_pipeline.py").read_text(encoding="utf-8")
+
+    assert "7vhoJJ2HRzDNOGG5u2NsUtXH2KcshIKd" not in extractor_src
+    assert "longie-api-client" not in extractor_src
+    assert "flight-tracker-longie" not in extractor_src
+    assert "print(f\"AWS_SECRET_ACCESS_KEY" not in main_src
+    assert "WZPAOQO-IL35642" not in dag_src
+    assert "LONGIE_DEV" not in dag_src
+
+
+def test_strict_extractor_propagates_auth_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENSKY_CLIENT_ID", "dummy-id")
+    monkeypatch.setenv("OPENSKY_CLIENT_SECRET", "dummy-secret")
+    monkeypatch.setenv("STRICT_EXTRACTOR", "true")
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("network unreachable")
+
+    monkeypatch.setattr(flight_extractor.requests, "post", boom)
+    with pytest.raises(RuntimeError, match="Lỗi xác thực OpenSky"):
+        flight_extractor.get_opensky_token(cache_path=tmp_path / "token.json")
+
+
+def test_sigmet_geojson_normalization() -> None:
+    sample = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {
+                    "icaoId": "VVNB",
+                    "firId": "VVHN",
+                    "firName": "VVHN HANOI FIR",
+                    "seriesId": "A1",
+                    "hazard": "TS",
+                    "qualifier": "EMBD",
+                    "base": 0,
+                    "top": 42000,
+                    "validTimeFrom": "2025-10-23T09:00:00Z",
+                    "validTimeTo": "2025-10-23T13:00:00Z",
+                },
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[104.5, 20.0], [107.5, 20.0], [107.5, 22.0], [104.5, 22.0], [104.5, 20.0]]],
+                },
+            }
+        ],
+    }
+    parsed = flight_extractor.normalize_sigmet_geojson(sample)
+    assert len(parsed) == 1
+    assert parsed[0]["severity"] == "HIGH"
+    assert len(parsed[0]["edges"]) == 4
+    assert parsed[0]["fir_id"] == "VVHN"
+
+
+def test_warehouse_loader_utc_sessionization_and_dbt_marts(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    raw_dir = data_dir / "raw"
+    (raw_dir / "bronze" / "states" / "dt=2025-10-23" / "hour=09").mkdir(parents=True)
+    (raw_dir / "bronze" / "journeys" / "dt=2025-10-23" / "hour=09").mkdir(parents=True)
+    (raw_dir / "bronze" / "weather_sigmet" / "dt=2025-10-23" / "hour=09").mkdir(parents=True)
+    (raw_dir / "bronze" / "weather_metar" / "dt=2025-10-23" / "hour=09").mkdir(parents=True)
+    (raw_dir / "reference-data").mkdir(parents=True)
+
+    # 1761213000 = 2025-10-23 09:50:00 UTC; +60m later => tách thành 2 flight sessions riêng!
+    snap1 = [
+        {
+            "icao24": "888001",
+            "callsign": "HVN250",
+            "origin_country": "Vietnam",
+            "time_position": 1761213000,
+            "last_contact": 1761213000,
+            "longitude": 105.84,
+            "latitude": 21.02,
+            "baro_altitude": 4500.0,
+            "on_ground": False,
+            "velocity": 200.0,
+            "true_track": 160.0,
+            "vertical_rate": 0.0,
+            "sensors": None,
+            "geo_altitude": 4550.0,
+            "squawk": "1000",
+            "spi": False,
+            "position_source": 0,
+            "category": 4,
+            "is_synthetic": False,
+        },
+        {
+            "icao24": "76ce01",
+            "callsign": "SIA916",
+            "origin_country": "Singapore",
+            "time_position": 1761213000,
+            "last_contact": 1761213000,
+            "longitude": 103.99,
+            "latitude": 1.36,
+            "baro_altitude": 1500.0,
+            "on_ground": False,
+            "velocity": 150.0,
+            "true_track": 40.0,
+            "vertical_rate": 3.0,
+            "sensors": None,
+            "geo_altitude": 1530.0,
+            "squawk": "2000",
+            "spi": False,
+            "position_source": 0,
+            "category": 5,
+            "is_synthetic": False,
+        },
+    ]
+    snap2 = [{**snap1[0], "time_position": 1761213060, "last_contact": 1761213060, "longitude": 106.05, "latitude": 20.85}]
+    # Chuyến thứ 2 sau >45 phút (3600s) -> phải tách thành session S2
+    snap3 = [{**snap1[0], "time_position": 1761216700, "last_contact": 1761216700, "longitude": 106.20, "latitude": 19.50}]
+    snap4 = [{**snap1[0], "time_position": 1761216760, "last_contact": 1761216760, "longitude": 106.40, "latitude": 18.80}]
+
+    for fname, payload in [
+        ("states_20251023_095000.json", snap1),
+        ("states_20251023_095100.json", snap2),
+        ("states_20251023_105140.json", snap3),
+        ("states_20251023_105240.json", snap4),
+    ]:
+        (raw_dir / "bronze" / "states" / "dt=2025-10-23" / "hour=09" / fname).write_text(
+            json.dumps(payload), encoding="utf-8"
+        )
+
+    (raw_dir / "bronze" / "journeys" / "dt=2025-10-23" / "hour=09" / "journeys_20251023_095100.json").write_text(
+        json.dumps(
+            [
+                {
+                    "icao24": "888001",
+                    "callsign": "HVN250",
+                    "estDepartureAirport": "VVNB",
+                    "estArrivalAirport": "VVTS",
+                    "firstSeen": 1761212000,
+                    "lastSeen": 1761213060,
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    sigmet_records = flight_extractor.normalize_sigmet_geojson(
+        {
+            "type": "FeatureCollection",
+            "features": [
+                {
+                    "type": "Feature",
+                    "properties": {
+                        "icaoId": "VVNB",
+                        "firId": "VVHN",
+                        "firName": "VVHN HANOI FIR",
+                        "seriesId": "A1",
+                        "hazard": "TS",
+                        "qualifier": "EMBD",
+                        "base": 0,
+                        "top": 42000,
+                        "validTimeFrom": "2025-10-23T09:00:00Z",
+                        "validTimeTo": "2025-10-23T14:00:00Z",
+                    },
+                    "geometry": {
+                        "type": "Polygon",
+                        "coordinates": [[[105.0, 18.0], [107.0, 18.0], [107.0, 21.5], [105.0, 21.5], [105.0, 18.0]]],
+                    },
+                }
+            ],
+        }
+    )
+    (raw_dir / "bronze" / "weather_sigmet" / "dt=2025-10-23" / "hour=09" / "sigmet_20251023_095100.json").write_text(
+        json.dumps(sigmet_records), encoding="utf-8"
+    )
+    (raw_dir / "bronze" / "weather_metar" / "dt=2025-10-23" / "hour=09" / "metar_20251023_095100.json").write_text(
+        json.dumps(
+            [
+                {
+                    "icaoId": "VVTS",
+                    "reportTime": "2025-10-23T09:30:00.000Z",
+                    "temp": 31.0,
+                    "dewp": 24.0,
+                    "wdir": 180,
+                    "wspd": 10,
+                    "visib": "6+",
+                    "altim": 1011.0,
+                    "fltCat": "VFR",
+                    "rawOb": "METAR VVTS 230930Z 18010KT 9999 FEW020 31/24 Q1011",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    (raw_dir / "reference-data" / "countries.csv").write_text(
+        '"id","code","name","continent","wikipedia_link","keywords"\n302,"VN","Vietnam","AS","",""\n303,"SG","Singapore","AS","",""\n',
+        encoding="utf-8",
+    )
+    (raw_dir / "reference-data" / "regions.csv").write_text(
+        '"id","code","local_code","name","continent","iso_country","wikipedia_link","keywords"\n1,"VN-HN","HN","Hanoi","AS","VN","",""\n',
+        encoding="utf-8",
+    )
+    (raw_dir / "reference-data" / "airports.csv").write_text(
+        '"id","ident","type","name","latitude_deg","longitude_deg","elevation_ft","continent","iso_country","iso_region","municipality","scheduled_service","icao_code","iata_code","gps_code","local_code","home_link","wikipedia_link","keywords"\n'
+        '1,"VVNB","large_airport","Noi Bai International Airport",21.2212,105.807,39,"AS","VN","VN-HN","Hanoi","yes","VVNB","HAN","VVNB","","","",""\n'
+        '2,"VVTS","large_airport","Tan Son Nhat International Airport",10.8188,106.652,33,"AS","VN","VN-HN","Ho Chi Minh City","yes","VVTS","SGN","VVTS","","","",""\n',
+        encoding="utf-8",
+    )
+    (raw_dir / "reference-data" / "runways.csv").write_text(
+        '"id","airport_ref","airport_ident","length_ft","width_ft","surface","lighted","closed"\n1,1,"VVNB",12467,148,"CON",1,0\n',
+        encoding="utf-8",
+    )
+    (raw_dir / "reference-data" / "airlines.dat").write_text(
+        '5309,"Vietnam Airlines",\\N,"VN","HVN","VIET NAM AIRLINES","Vietnam","Y"\n'
+        '4435,"Singapore Airlines",\\N,"SQ","SIA","SINGAPORE","Singapore","Y"\n',
+        encoding="utf-8",
+    )
+    (raw_dir / "reference-data" / "aircraft.csv").write_text(
+        "icao24,registration,manufacturerIcao,manufacturerName,model,owner,operator,operatorIcao,built,categoryDescription\n"
+        "888001,VN-A868,AIRBUS,Airbus,A350-900,Vietnam Airlines,Vietnam Airlines,HVN,2019,A359\n",
+        encoding="utf-8",
+    )
+
+    db_path = tmp_path / "warehouse" / "test.duckdb"
+    first = warehouse_loader.load_all_to_duckdb(data_dir=data_dir, duckdb_path=db_path)
+    second = warehouse_loader.load_all_to_duckdb(data_dir=data_dir, duckdb_path=db_path)
+
+    assert first["states_files_ingested"] == 4
+    assert first["sigmet_files_ingested"] == 1
+    assert first["metar_files_ingested"] == 1
+    assert second["states_files_ingested"] == 0
+
+    env = os.environ.copy()
+    env["DBT_TARGET"] = "local"
+    env["DUCKDB_PATH"] = str(db_path)
+    for sub in ["seed", "run", "snapshot", "test"]:
+        proc = subprocess.run(
+            [sys.executable, "-m", "dbt.cli.main", sub, "--profiles-dir", ".", "--target", "local"],
+            cwd=str(DBT_DIR),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"dbt {sub} failed:\n{proc.stdout}\n{proc.stderr}"
+
+    with duckdb.connect(str(db_path), read_only=True) as con:
+        con.execute("SET TimeZone = 'UTC'")
+        # Kiểm chứng UTC timestamp chính xác (1761213000 == 2025-10-23 09:50:00 UTC)
+        ts_val = con.execute(
+            "SELECT MIN(observation_time) FROM TRANSFORMED.fct_flight_states WHERE icao24='888001'"
+        ).fetchone()[0]
+        assert ts_val == datetime(2025, 10, 23, 9, 50, 0)
+
+        # Kiểm chứng disable demo route fallback mặc định
+        routes = dict(
+            con.execute("SELECT icao24, route_status FROM TRANSFORMED.flights_enriched").fetchall()
+        )
+        assert routes == {"888001": "verified_route", "76ce01": "unassigned"}
+
+        # Kiểm chứng flight sessionization tách thành 2 đường bay S1 và S2
+        paths = con.execute(
+            "SELECT flight_session_id, point_count FROM TRANSFORMED.flight_paths ORDER BY flight_session_id"
+        ).fetchall()
+        assert paths == [("888001_S1", 2), ("888001_S2", 2)]
+
+        # Kiểm chứng giao cắt live SIGMET 3D
+        alerts = con.execute("SELECT icao24, weather_source FROM TRANSFORMED.fct_weather_alerts").fetchall()
+        assert alerts == [("888001", "aviationweather_isigmet")]
+
+    # Kiểm chứng ML Anomaly & ETA chạy trực tiếp trên kho vừa build (sau khi đóng read_only con)
+    ml_res = aviation_intelligence.run_aviation_ml(duckdb_path=db_path, sync_snowflake=False)
+    assert ml_res["airborne_scored"] == 2
+    assert ml_res["eta_predicted"] == 1
+
+
+def test_aviation_ml_emergency_squawk_and_eta() -> None:
+    df = pd.DataFrame(
+        [
+            {
+                "icao24": "888999",
+                "callsign": "HVN999",
+                "airline_name": "Vietnam Airlines",
+                "aircraft_model": "A321",
+                "on_ground": False,
+                "altitude_feet": 32000.0,
+                "velocity_kmh": 800.0,
+                "vertical_rate_mps": 0.0,
+                "squawk": "7700",
+                "latitude": 16.0,
+                "longitude": 107.0,
+                "departure_icao": "VVNB",
+                "arrival_icao": "VVTS",
+                "arrival_lat": 10.8188,
+                "arrival_lon": 106.652,
+            }
+        ]
+    )
+    anoms = aviation_intelligence.detect_flight_anomalies(df)
+    assert bool(anoms.loc[0, "is_anomaly"]) is True
+    assert "7700" in str(anoms.loc[0, "anomaly_reason"])
+
+    etas = aviation_intelligence.predict_flight_eta(df, pd.DataFrame())
+    assert len(etas) == 1
+    assert 500.0 <= float(etas.loc[0, "remaining_distance_km"]) <= 650.0
+    assert float(etas.loc[0, "remaining_minutes"]) > 30.0
+
+
+def test_airflow_dags_ast_and_schedule() -> None:
+    main_dag = PROJECT_ROOT / "airflow" / "dags" / "dag_main_pipeline.py"
+    journeys_dag = PROJECT_ROOT / "airflow" / "dags" / "dag_fetch_journeys.py"
+
+    for path in (main_dag, journeys_dag):
+        ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+    journeys_text = journeys_dag.read_text(encoding="utf-8")
+    main_text = main_dag.read_text(encoding="utf-8")
+
+    assert "*/15 * * * *" in journeys_text
+    assert "max_active_runs=1" in journeys_text
+    assert "max_active_runs=1" in main_text
+    assert "*/2 * * * *" in main_text

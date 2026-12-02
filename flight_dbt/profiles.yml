@@ -1,0 +1,34 @@
+flight_tracker_dbt:
+  target: "{{ env_var('DBT_TARGET', 'local') }}"
+  outputs:
+    local:
+      type: duckdb
+      path: "{{ env_var('DUCKDB_PATH', '../data/warehouse/flight_tracker.duckdb') }}"
+      schema: "{{ env_var('DBT_ENV_SECRET_SNOWFLAKE_SCHEMA', 'TRANSFORMED') }}"
+      threads: 4
+      settings:
+        TimeZone: UTC
+
+    dev:
+      type: snowflake
+      account: "{{ env_var('DBT_ENV_SECRET_SNOWFLAKE_ACCOUNT', 'placeholder-account') }}"
+      user: "{{ env_var('DBT_ENV_SECRET_SNOWFLAKE_USER', 'FLIGHT_SVC_USER') }}"
+      private_key_path: "{{ env_var('DBT_ENV_SECRET_SNOWFLAKE_PRIVATE_KEY_PATH', '~/.ssh/flight_tracker_snowflake_rsa.p8') }}"
+      role: "{{ env_var('DBT_ENV_SECRET_SNOWFLAKE_ROLE', 'FLIGHT_TRACKER_ROLE') }}"
+      database: "{{ env_var('DBT_ENV_SECRET_SNOWFLAKE_DATABASE', 'FLIGHT_TRACKER_DB') }}"
+      warehouse: "{{ env_var('DBT_ENV_SECRET_SNOWFLAKE_WAREHOUSE', 'FLIGHT_WH') }}"
+      schema: "{{ env_var('DBT_ENV_SECRET_SNOWFLAKE_SCHEMA', 'TRANSFORMED') }}"
+      threads: 4
+      client_session_keep_alive: False
+
+    dev_inline:
+      type: snowflake
+      account: "{{ env_var('DBT_ENV_SECRET_SNOWFLAKE_ACCOUNT', 'placeholder-account') }}"
+      user: "{{ env_var('DBT_ENV_SECRET_SNOWFLAKE_USER', 'FLIGHT_SVC_USER') }}"
+      private_key: "{{ env_var('DBT_ENV_SECRET_SNOWFLAKE_PRIVATE_KEY', '') }}"
+      role: "{{ env_var('DBT_ENV_SECRET_SNOWFLAKE_ROLE', 'FLIGHT_TRACKER_ROLE') }}"
+      database: "{{ env_var('DBT_ENV_SECRET_SNOWFLAKE_DATABASE', 'FLIGHT_TRACKER_DB') }}"
+      warehouse: "{{ env_var('DBT_ENV_SECRET_SNOWFLAKE_WAREHOUSE', 'FLIGHT_WH') }}"
+      schema: "{{ env_var('DBT_ENV_SECRET_SNOWFLAKE_SCHEMA', 'TRANSFORMED') }}"
+      threads: 4
+      client_session_keep_alive: False

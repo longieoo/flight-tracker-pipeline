@@ -1,0 +1,164 @@
+version: 2
+
+models:
+  - name: dim_aircraft
+    description: "Bảng chiều tàu bay (Star Schema Dimension)."
+    columns:
+      - name: icao24
+        tests: [unique, not_null]
+
+  - name: dim_airline
+    description: "Bảng chiều hãng hàng không (Star Schema Dimension)."
+    columns:
+      - name: icao_code
+        tests: [unique, not_null]
+
+  - name: dim_airport
+    description: "Bảng chiều sân bay (Star Schema Dimension)."
+    columns:
+      - name: icao_code
+        tests: [unique, not_null]
+
+  - name: dim_date
+    description: "Bảng chiều thời gian theo ngày UTC (Star Schema Dimension, có dbt Contract)."
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: date_key
+        data_type: integer
+        tests: [unique, not_null]
+      - name: date
+        data_type: date
+      - name: year
+        data_type: integer
+      - name: quarter
+        data_type: integer
+      - name: month
+        data_type: integer
+      - name: month_abbr
+        data_type: varchar
+      - name: day
+        data_type: integer
+      - name: dow_iso
+        data_type: integer
+      - name: dow_abbr
+        data_type: varchar
+      - name: is_weekend
+        data_type: boolean
+
+  - name: fct_flight_states
+    description: "Bảng sự kiện trung tâm incremental lưu toàn bộ trạng thái bay theo phiên chuyến bay."
+    columns:
+      - name: icao24
+        tests: [not_null]
+      - name: flight_session_id
+        tests: [not_null]
+      - name: date_key
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_key
+      - name: observation_time
+        tests: [not_null]
+
+  - name: flights_enriched
+    description: "Bảng tổng hợp vị trí mới nhất của từng chuyến bay đã làm giàu đầy đủ."
+    columns:
+      - name: icao24
+        tests: [unique, not_null]
+      - name: flight_phase
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['On Ground', 'Climbing', 'Descending', 'Cruising', 'Airborne']
+
+  - name: flight_paths
+    description: "Lịch sử đường bay tách theo từng flight_session_id dưới dạng GeoJSON LineString."
+    columns:
+      - name: flight_session_id
+        tests: [unique, not_null]
+
+  - name: fct_weather_alerts
+    description: "Kết quả phân tích giao cắt không gian 3D giữa máy bay đang bay và vùng thời tiết xấu SIGMET."
+    columns:
+      - name: icao24
+        tests: [not_null]
+      - name: zone_id
+        tests: [not_null]
+      - name: severity
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
+
+  - name: mart_airport_weather
+    description: "Thời tiết METAR thực tế kết hợp lưu lượng chuyến bay theo từng sân bay hub."
+    columns:
+      - name: airport_icao
+        tests: [unique, not_null]
+
+  - name: mart_airspace_hexgrid
+    description: "Mật độ không lưu tổng hợp theo ô không gian (Snowflake H3 / DuckDB grid, có dbt Contract)."
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: cell_id
+        data_type: varchar
+        tests: [unique, not_null]
+      - name: flight_count
+        data_type: bigint
+      - name: airborne_count
+        data_type: bigint
+      - name: unique_airlines
+        data_type: bigint
+      - name: center_lat
+        data_type: double
+      - name: center_lon
+        data_type: double
+      - name: avg_altitude_feet
+        data_type: double
+      - name: avg_velocity_kmh
+        data_type: double
+
+  - name: mart_pipeline_health
+    description: "Bảng Data Observability nội bộ giám sát sức khỏe, độ tươi và chất lượng dữ liệu toàn pipeline (Zero-Lock-in, có dbt Contract)."
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: checked_at_utc
+        data_type: varchar
+        tests: [not_null]
+      - name: total_flights
+        data_type: bigint
+      - name: airborne_flights
+        data_type: bigint
+      - name: verified_route_flights
+        data_type: bigint
+      - name: verified_route_pct
+        data_type: double
+      - name: total_fact_states
+        data_type: bigint
+      - name: total_flight_paths
+        data_type: bigint
+      - name: total_weather_alerts
+        data_type: bigint
+      - name: total_airport_metar
+        data_type: bigint
+      - name: total_hexgrid_cells
+        data_type: bigint
+      - name: synthetic_flights
+        data_type: bigint
+      - name: freshness_minutes
+        data_type: bigint
+      - name: health_status
+        data_type: varchar
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['HEALTHY', 'WARN', 'DEGRADED']

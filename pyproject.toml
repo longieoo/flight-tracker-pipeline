@@ -1,0 +1,18 @@
+[project]
+name = "flight-tracker-modern-data-stack"
+version = "3.0.0"
+description = "Modern Data Stack (ELT) Geospatial Aviation Lakehouse & AI Command Center"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["airflow", "data", "logs", ".git"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["data", "logs", "airflow/logs", "flight_dbt/target", "_site"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]

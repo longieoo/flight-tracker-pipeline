@@ -105,4 +105,9 @@ pytest -v --cov=extractor --cov=ml --cov-report=term-missing
 * **Infrastructure as Code (Terraform):**
   * [infra/terraform/localstack/](infra/terraform/localstack/) — S3 Bucket, SQS + DLQ, S3 Event Notification & Secrets Manager trên LocalStack Community.
   * [infra/terraform/snowflake/](infra/terraform/snowflake/) — Warehouse, Resource Monitor, Database, Schemas, RBAC Role & Object Tags trên Snowflake Cloud.
-* **Benchmark Định lượng DuckDB vs Snowflake:** Xem số liệu đo thực tế tại [docs/BENCHMARK_REPORT.md](docs/BENCHMARK_REPORT.md) (chạy lại bằng `python scripts/benchmark_warehouses.py`).
+* **Benchmark & Kiến trúc chi tiết:**
+  * [docs/BENCHMARK_REPORT.md](docs/BENCHMARK_REPORT.md) — Benchmark định lượng DuckDB vs Snowflake (`python scripts/benchmark_warehouses.py`).
+  * [docs/ARCHITECTURE_AND_DATA_DICTIONARY.md](docs/ARCHITECTURE_AND_DATA_DICTIONARY.md) — Sơ đồ Mermaid end-to-end, Data Dictionary đầy đủ & bảng tiến hóa `v1.0 → v3.3`.
+* **Kiểm thử & Chạy Docker Orchestration:**
+  * Bao gồm **dbt Unit Tests** ([unit_tests.yml](flight_dbt/models/intermediate/unit_tests.yml)) kiểm thử logic `int_flight_sessions` trên cả DuckDB & Snowflake.
+  * Cụm Docker (`LocalStack Community 3.8.1 + Apache Airflow 2.10.5 Celery UI :8081`): `docker compose -f airflow/docker-compose.yaml up -d --build`.

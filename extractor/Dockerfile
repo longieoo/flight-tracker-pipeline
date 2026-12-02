@@ -12,9 +12,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy mã nguồn vào image
 COPY . .
 
-# Chạy dưới non-root user để tăng bảo mật
+# Chạy dưới non-root user và cấp quyền cho volume /data
 RUN useradd --create-home --shell /bin/bash appuser \
-    && chown -R appuser:appuser /app
+    && mkdir -p /data \
+    && chown -R appuser:appuser /app /data
 USER appuser
 
 ENTRYPOINT ["python", "flight_extractor.py"]

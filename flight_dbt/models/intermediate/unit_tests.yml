@@ -1,0 +1,17 @@
+unit_tests:
+  - name: test_flight_sessionization_boundaries
+    description: "Kiểm thử logic tách flight_session_id khi ngắt quãng >45 phút hoặc đổi trạng thái mặt đất (on_ground)."
+    model: int_flight_sessions
+    given:
+      - input: ref('stg_flight_positions')
+        rows:
+          - {icao24: "888111", observation_time: "2026-12-02 09:00:00", on_ground: false, callsign: "HVN111", origin_country: "Vietnam", longitude: 105.8, latitude: 21.0}
+          - {icao24: "888111", observation_time: "2026-12-02 09:10:00", on_ground: false, callsign: "HVN111", origin_country: "Vietnam", longitude: 106.0, latitude: 20.5}
+          - {icao24: "888111", observation_time: "2026-12-02 10:05:00", on_ground: false, callsign: "HVN111", origin_country: "Vietnam", longitude: 106.5, latitude: 18.0}
+          - {icao24: "888111", observation_time: "2026-12-02 10:15:00", on_ground: true, callsign: "HVN111", origin_country: "Vietnam", longitude: 106.6, latitude: 10.8}
+    expect:
+      rows:
+        - {icao24: "888111", observation_time: "2026-12-02 09:00:00", flight_session_id: "888111_S1"}
+        - {icao24: "888111", observation_time: "2026-12-02 09:10:00", flight_session_id: "888111_S1"}
+        - {icao24: "888111", observation_time: "2026-12-02 10:05:00", flight_session_id: "888111_S2"}
+        - {icao24: "888111", observation_time: "2026-12-02 10:15:00", flight_session_id: "888111_S3"}

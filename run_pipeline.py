@@ -16,9 +16,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 EXTRACTOR_DIR = PROJECT_ROOT / "extractor"
 INFRA_DIR = PROJECT_ROOT / "infra"
 ML_DIR = PROJECT_ROOT / "ml"
+SCRIPTS_DIR = PROJECT_ROOT / "scripts"
 DBT_DIR = PROJECT_ROOT / "flight_dbt"
 
-for p in (EXTRACTOR_DIR, INFRA_DIR, ML_DIR):
+for p in (EXTRACTOR_DIR, INFRA_DIR, ML_DIR, SCRIPTS_DIR):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
@@ -34,6 +35,7 @@ from flight_extractor import (  # noqa: E402
     is_localstack_healthy,
     load_env_file,
 )
+from generate_observability_report import generate_observability_report  # noqa: E402
 from observability import track_stage  # noqa: E402
 from warehouse_loader import (  # noqa: E402
     get_duckdb_path,
@@ -200,8 +202,13 @@ def run_pipeline(
             run_aviation_ml(duckdb_path=db_path, sync_snowflake=do_sf)
 
         if not skip_docs:
-            logger.info("=== BƯỚC 7: Tạo tài liệu dbt docs (lineage & catalog) ===")
+            logger.info("=== BƯỚC 7: Tạo tài liệu dbt docs (lineage & catalog) & Data Observability HTML ===")
             _run_dbt(["docs", "generate"], "local", db_path)
+            generate_observability_report(
+                out_dir=DBT_DIR / "target",
+                target_dir=DBT_DIR / "target",
+                duckdb_path=db_path,
+            )
 
         root_metrics["sync_snowflake"] = do_sf
         _print_summary(db_path, synced_snowflake=do_sf)

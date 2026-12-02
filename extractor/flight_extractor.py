@@ -769,17 +769,24 @@ def cli_main(argv: list[str] | None = None) -> None:
     task = args[0].lower() if args else "all"
     force_ref = "--force" in args
 
-    token = get_opensky_token()
     if task == "reference":
         fetch_reference_datasets(force=force_ref)
     elif task == "states":
-        fetch_states_and_upload(token=token)
+        fetch_states_and_upload(token=get_opensky_token())
     elif task == "journeys":
-        get_flight_journeys(token=token)
+        get_flight_journeys(token=get_opensky_token())
     elif task == "weather":
         fetch_weather_sigmet()
         fetch_weather_metar()
+    elif task == "load":
+        from warehouse_loader import load_all_to_duckdb, sync_to_snowflake
+
+        fetch_reference_datasets(force=False)
+        load_all_to_duckdb()
+        if os.getenv("ENABLE_SNOWFLAKE_SYNC", "").lower() in {"1", "true", "yes"}:
+            sync_to_snowflake()
     elif task == "all":
+        token = get_opensky_token()
         fetch_reference_datasets(force=force_ref)
         states = fetch_states_and_upload(token=token)
         fetch_weather_sigmet()
@@ -787,7 +794,7 @@ def cli_main(argv: list[str] | None = None) -> None:
         get_flight_journeys(token=token, latest_states=states)
     else:
         raise SystemExit(
-            f"Tác vụ không hợp lệ: {task!r}. Vui lòng dùng 'states', 'journeys', 'weather', 'reference', hoặc 'all'."
+            f"Tác vụ không hợp lệ: {task!r}. Vui lòng dùng 'states', 'journeys', 'weather', 'reference', 'load', hoặc 'all'."
         )
 
 

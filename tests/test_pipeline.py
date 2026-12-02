@@ -9,6 +9,7 @@ import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import pandas as pd
@@ -415,6 +416,158 @@ def test_terraform_iac_templates_exist_without_secrets() -> None:
         content = path.read_text(encoding="utf-8")
         assert "7vhoJJ2HRzDNOGG5u2NsUtXH2KcshIKd" not in content
         assert "WZPAOQO-IL35642" not in content
+
+
+def test_save_artifact_weather_metar_sigmet_and_journeys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("STORAGE_BACKEND", "both")
+    monkeypatch.setenv("S3_BUCKET_NAME", "test-bucket")
+
+    uploaded: list[tuple[str, str, int]] = []
+
+    class FakeS3:
+        def put_object(self, Bucket: str, Key: str, Body: bytes) -> None:
+            uploaded.append((Bucket, Key, len(Body)))
+
+    monkeypatch.setattr(flight_extractor, "get_s3_client", lambda: FakeS3())
+
+    saved = flight_extractor.save_artifact("bronze/states/dt=2026-12-02/hour=12/sample.json", '[{"icao24":"888111"}]')
+    assert Path(saved["local"]).is_file()
+    assert saved["s3"] == "s3://test-bucket/bronze/states/dt=2026-12-02/hour=12/sample.json"
+    assert uploaded and uploaded[0][0] == "test-bucket"
+
+    class FakeResp:
+        def __init__(self, status_code: int, payload: Any) -> None:
+            self.status_code = status_code
+            self._payload = payload
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                raise RuntimeError(f"HTTP {self.status_code}")
+
+        def json(self) -> Any:
+            return self._payload
+
+    def fake_get(url: str, **kwargs: Any) -> FakeResp:
+        if "isigmet" in url:
+            return FakeResp(
+                200,
+                {
+                    "type": "FeatureCollection",
+                    "features": [
+                        {
+                            "type": "Feature",
+                            "properties": {
+                                "icaoId": "VVTS",
+                                "firId": "VVTS",
+                                "firName": "VVTS HO CHI MINH FIR",
+                                "hazard": "TS",
+                                "base": 1000,
+                                "top": 38000,
+                                "validTimeFrom": "2026-12-02T10:00:00Z",
+                                "validTimeTo": "2026-12-02T14:00:00Z",
+                            },
+                            "geometry": {
+                                "type": "Polygon",
+                                "coordinates": [[[106.0, 10.0], [107.0, 10.0], [107.0, 11.0], [106.0, 11.0], [106.0, 10.0]]],
+                            },
+                        }
+                    ],
+                },
+            )
+        if "metar" in url:
+            return FakeResp(200, [{"icaoId": "VVNB", "fltCat": "VFR", "temp": 24.0}])
+        if "adsbdb.com/v0/aircraft" in url:
+            return FakeResp(200, {"response": {"aircraft": {"type": "A321", "registered_owner": "Vietnam Airlines"}}})
+        if "adsbdb.com/v0/callsign" in url:
+            return FakeResp(
+                200,
+                {
+                    "response": {
+                        "flightroute": {
+                            "origin": {"icao_code": "VVNB"},
+                            "destination": {"icao_code": "VVTS"},
+                        }
+                    }
+                },
+            )
+        return FakeResp(404, {})
+
+    monkeypatch.setattr(flight_extractor.requests, "get", fake_get)
+
+    sigmets = flight_extractor.fetch_weather_sigmet()
+    assert len(sigmets) == 1
+    assert sigmets[0]["hazard"] == "TS"
+
+    metars = flight_extractor.fetch_weather_metar("VVNB")
+    assert len(metars) == 1
+    assert metars[0]["icaoId"] == "VVNB"
+
+    journeys = flight_extractor.get_flight_journeys(
+        token=None,
+        latest_states=[{"icao24": "888222", "callsign": "HVN222", "latitude": 21.0, "longitude": 105.8, "time_position": 1761213000}],
+    )
+    assert len(journeys) == 1
+    assert journeys[0]["estDepartureAirport"] == "VVNB"
+    assert journeys[0]["estArrivalAirport"] == "VVTS"
+
+
+def test_poll_localstack_sqs_and_observability_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AWS_ENDPOINT_URL", "http://localhost:4566")
+    monkeypatch.setattr(warehouse_loader, "is_localstack_healthy", lambda: True)
+
+    deleted: list[str] = []
+
+    class FakeSQS:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def get_queue_url(self, QueueName: str) -> dict[str, str]:
+            return {"QueueUrl": f"http://localhost:4566/0000/{QueueName}"}
+
+        def receive_message(self, **kwargs: Any) -> dict[str, Any]:
+            self.calls += 1
+            if self.calls == 1:
+                return {
+                    "Messages": [
+                        {
+                            "ReceiptHandle": "rh-1",
+                            "Body": json.dumps({"Records": [{"s3": {"object": {"key": "bronze/states/dt%3D2026-12-02/s.json"}}}]}),
+                        }
+                    ]
+                }
+            return {}
+
+        def delete_message(self, QueueUrl: str, ReceiptHandle: str) -> None:
+            deleted.append(ReceiptHandle)
+
+    import boto3
+
+    monkeypatch.setattr(boto3, "client", lambda *a, **kw: FakeSQS())
+    keys = warehouse_loader.poll_localstack_sqs(max_batches=3)
+    assert keys == ["bronze/states/dt=2026-12-02/s.json"]
+    assert deleted == ["rh-1"]
+
+    scripts_dir = PROJECT_ROOT / "scripts"
+    if str(scripts_dir) not in sys.path:
+        sys.path.insert(0, str(scripts_dir))
+    from generate_observability_report import generate_observability_report
+
+    target_dir = tmp_path / "target"
+    target_dir.mkdir()
+    (target_dir / "manifest.json").write_text(
+        json.dumps({"nodes": {"model.x.dim_date": {"resource_type": "model", "name": "dim_date", "config": {"contract": {"enforced": True}}}}}),
+        encoding="utf-8",
+    )
+    (target_dir / "run_results.json").write_text(
+        json.dumps({"results": [{"unique_id": "model.x.dim_date", "status": "success", "execution_time": 0.12}]}),
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / "site"
+    report_file = generate_observability_report(out_dir=out_dir, target_dir=target_dir, duckdb_path=tmp_path / "missing.duckdb")
+    html_text = report_file.read_text(encoding="utf-8")
+    assert "Flight Tracker - Data Observability Report" in html_text
+    assert "dim_date" in html_text
 
 
 def test_airflow_dags_ast_and_schedule() -> None:

@@ -358,11 +358,63 @@ def test_aviation_ml_emergency_squawk_and_eta() -> None:
     anoms = aviation_intelligence.detect_flight_anomalies(df)
     assert bool(anoms.loc[0, "is_anomaly"]) is True
     assert "7700" in str(anoms.loc[0, "anomaly_reason"])
+    assert anoms.loc[0, "flight_phase"] == "Cruising"
 
     etas = aviation_intelligence.predict_flight_eta(df, pd.DataFrame())
     assert len(etas) == 1
     assert 500.0 <= float(etas.loc[0, "remaining_distance_km"]) <= 650.0
     assert float(etas.loc[0, "remaining_minutes"]) > 30.0
+    assert etas.loc[0, "model_used"] == "physics_fallback"
+
+
+def test_real_trajectory_ml_training_and_zero_synthetic_data() -> None:
+    ml_src = (ML_DIR / "aviation_intelligence.py").read_text(encoding="utf-8")
+    assert "default_rng" not in ml_src
+    assert "_train_eta_calibrator" not in ml_src
+
+    # Dựng 6 phiên bay thật có nhiều điểm liên tiếp để kiểm tra GroupShuffleSplit & Model Comparison
+    hist_rows = []
+    base_ts = pd.Timestamp("2026-12-02 08:00:00")
+    for s_idx in range(6):
+        sess = f"icao{s_idx}_S1"
+        speed = 450.0 + s_idx * 65.0
+        for step in range(4):
+            hist_rows.append(
+                {
+                    "icao24": f"icao{s_idx}",
+                    "flight_session_id": sess,
+                    "arrival_airport_icao": "VVTS",
+                    "observation_time": base_ts + pd.Timedelta(minutes=step * 2),
+                    "latitude": 15.0 + step * (speed * (2.0 / 60.0) / 111.0),
+                    "longitude": 106.0,
+                    "altitude_feet": 28000.0 + s_idx * 1500.0,
+                    "velocity_kmh": speed,
+                    "vertical_rate_mps": 0.0,
+                    "on_ground": False,
+                }
+            )
+    df_hist = pd.DataFrame(hist_rows)
+    df_weather = pd.DataFrame([{"airport_icao": "VVTS", "flight_category": "VFR"}])
+
+    train_df = aviation_intelligence.build_trajectory_training_data(df_hist, df_weather)
+    assert len(train_df) == 18
+    model, selected_name, metrics_df = aviation_intelligence.train_and_select_eta_model(train_df)
+    assert len(metrics_df) == 3
+    assert selected_name in {"physics_baseline", "ridge_regression", "gradient_boosting"}
+    assert int(metrics_df["is_selected"].sum()) == 1
+    assert (metrics_df["val_mae_kmh"] >= 0.0).all()
+    if selected_name != "physics_baseline":
+        assert model is not None
+
+
+def test_terraform_iac_templates_exist_without_secrets() -> None:
+    tf_local = PROJECT_ROOT / "infra" / "terraform" / "localstack" / "main.tf"
+    tf_sf = PROJECT_ROOT / "infra" / "terraform" / "snowflake" / "main.tf"
+    for path in (tf_local, tf_sf):
+        assert path.is_file(), f"Thiếu Terraform file: {path}"
+        content = path.read_text(encoding="utf-8")
+        assert "7vhoJJ2HRzDNOGG5u2NsUtXH2KcshIKd" not in content
+        assert "WZPAOQO-IL35642" not in content
 
 
 def test_airflow_dags_ast_and_schedule() -> None:

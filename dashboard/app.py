@@ -99,14 +99,14 @@ def _flight_rgba(row: pd.Series, alert_icaos: set[str], anom_icaos: set[str]) ->
 
 def main() -> None:
     st.set_page_config(
-        page_title="Aviation Command Center - Modern Data Stack v3.0",
+        page_title="Aviation Command Center - Modern Data Stack v3.2",
         page_icon="✈️",
         layout="wide",
     )
 
     st.title("✈️ Aviation Geospatial Lakehouse & AI Command Center")
     st.caption(
-        "OpenSky + AviationWeather (Live ISIGMET & METAR) + ADSBdb → LocalStack S3/SQS → DuckDB & Snowflake Cloud → dbt (Incremental + SCD2 + H3) → AI/ML"
+        "OpenSky + AviationWeather (Live ISIGMET & METAR) + ADSBdb → LocalStack S3/SQS → DuckDB & Snowflake Cloud → dbt (Contracts + Incremental + SCD2 + H3) → Real Historical AI/ML"
     )
 
     db_path = get_duckdb_path()
@@ -401,7 +401,7 @@ def main() -> None:
     with tab_ai:
         col_ai1, col_ai2 = st.columns(2)
         with col_ai1:
-            st.subheader("🚨 Phát hiện Bất thường Hành vi Bay (IsolationForest + Safety Rules)")
+            st.subheader("🚨 Phát hiện Bất thường theo Pha Bay (IsolationForest + Safety Rules)")
             if anom_df.empty:
                 st.info("Chưa có dữ liệu anomaly.")
             else:
@@ -409,11 +409,26 @@ def main() -> None:
                 st.dataframe(anom_df.head(50), use_container_width=True, hide_index=True)
 
         with col_ai2:
-            st.subheader("⏱️ Dự đoán Thời gian Đến — ETA (Haversine + GradientBoosting + METAR)")
+            st.subheader("⏱️ Dự đoán ETA từ Lịch sử Quỹ đạo & METAR")
             if eta_df.empty:
                 st.info("Chưa có chuyến bay nào có sân bay đích thực tế để dự báo ETA.")
             else:
                 st.dataframe(eta_df.head(50), use_container_width=True, hide_index=True)
+
+        st.subheader("🧪 Model Registry & Grouped Validation Benchmark (`TRANSFORMED.ML_MODEL_METRICS`)")
+        ml_metrics_df = _safe_query(
+            source_mode,
+            """
+            SELECT model_task, model_name, is_selected, train_rows, val_rows,
+                   val_mae_kmh, val_rmse_kmh, val_r2, data_source, trained_at_utc
+            FROM TRANSFORMED.ML_MODEL_METRICS
+            ORDER BY is_selected DESC, val_mae_kmh ASC
+            """,
+        )
+        if not ml_metrics_df.empty:
+            st.dataframe(ml_metrics_df, use_container_width=True, hide_index=True)
+        else:
+            st.info("Chưa có bảng ML_MODEL_METRICS — bấm 'Cập nhật Pipeline Live ngay' hoặc chạy `python ml/aviation_intelligence.py`.")
 
     with tab_olap:
         col_a, col_b = st.columns(2)
@@ -449,6 +464,11 @@ def main() -> None:
         c_infra1.metric("LocalStack (:4566)", "Online" if is_localstack_healthy() else "Fallback Local")
         c_infra2.metric("Snowflake Cloud", os.getenv("DBT_ENV_SECRET_SNOWFLAKE_ACCOUNT", "Chưa cấu hình") if sf_available else "Chưa cấu hình")
         c_infra3.metric("dbt Lineage Docs", "Sẵn sàng" if (PROJECT_ROOT / "flight_dbt" / "target" / "index.html").is_file() else "Chưa build")
+
+        st.subheader("🩺 Data Observability (`TRANSFORMED.mart_pipeline_health`)")
+        health_df = _safe_query(source_mode, "SELECT * FROM TRANSFORMED.mart_pipeline_health LIMIT 1")
+        if not health_df.empty:
+            st.dataframe(health_df, use_container_width=True, hide_index=True)
 
         st.subheader("📈 Telemetry các Giai đoạn Pipeline (`data/metrics/pipeline_runs.jsonl`)")
         metrics_file = get_data_dir() / "metrics" / "pipeline_runs.jsonl"

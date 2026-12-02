@@ -90,3 +90,19 @@ python scripts/bootstrap_ci_docs.py --out-dir _site
 ruff check extractor ml dashboard infra scripts tests run_pipeline.py
 pytest -v --cov=extractor --cov=ml --cov-report=term-missing
 ```
+
+---
+
+## 3. Năng lực Nâng cao v3.2 (AI/ML Lịch sử Thật, Enterprise Snowflake, Terraform & Benchmark)
+
+* **Aviation AI/ML trên Dữ liệu Lịch sử Thật ([ml/aviation_intelligence.py](ml/aviation_intelligence.py)):**
+  * Không sử dụng dữ liệu sinh giả lập: trích xuất trực tiếp các đoạn quỹ đạo liên tiếp từ `TRANSFORMED.fct_flight_states`, chia tập chống rò rỉ nhóm bằng `GroupShuffleSplit(flight_session_id)`, đối sánh `physics_baseline` vs `ridge_regression` vs `gradient_boosting` (MAE/RMSE/R²), lưu artifact qua `joblib` và xuất bảng `TRANSFORMED.ML_MODEL_METRICS`.
+  * Phát hiện bất thường **phân tầng theo pha bay** (`Climbing`, `Cruising`, `Descending`, `Airborne`) bằng `IsolationForest` kết hợp quy tắc an toàn hàng không.
+* **Snowflake Enterprise FinOps, Governance & Dynamic Tables ([sql/snowflake_enterprise.sql](sql/snowflake_enterprise.sql)):**
+  * **FinOps Resource Monitor (`FLIGHT_TRACKER_MONITOR`):** Giới hạn `20 credits/tháng`, cảnh báo tại `75%`, tự ngắt Warehouse tại `95%`/`100%`.
+  * **Data Governance (`GOVERNANCE.DATA_DOMAIN`, `GOVERNANCE.DATA_TIER`):** Gắn Object Tags phân tầng Bronze/Gold trên các bảng nguồn & marts.
+  * **Dynamic Table (`TRANSFORMED.DT_AIRSPACE_HOURLY_KPI`):** Tổng hợp lưu lượng không phận theo giờ UTC & quốc gia.
+* **Infrastructure as Code (Terraform):**
+  * [infra/terraform/localstack/](infra/terraform/localstack/) — S3 Bucket, SQS + DLQ, S3 Event Notification & Secrets Manager trên LocalStack Community.
+  * [infra/terraform/snowflake/](infra/terraform/snowflake/) — Warehouse, Resource Monitor, Database, Schemas, RBAC Role & Object Tags trên Snowflake Cloud.
+* **Benchmark Định lượng DuckDB vs Snowflake:** Xem số liệu đo thực tế tại [docs/BENCHMARK_REPORT.md](docs/BENCHMARK_REPORT.md) (chạy lại bằng `python scripts/benchmark_warehouses.py`).

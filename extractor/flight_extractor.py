@@ -1,4 +1,4 @@
-"""Flight Tracker Extractor v3.0: OpenSky + AviationWeather (SIGMET & METAR) + ADSBdb + OurAirports/OpenFlights.
+"""Flight Tracker Extractor: OpenSky + AviationWeather (SIGMET & METAR) + ADSBdb + OurAirports/OpenFlights.
 
 Hỗ trợ Dual-Mode Lakehouse:
 - STORAGE_BACKEND=localstack: Ghi vào Local Data Lake + LocalStack S3 (tự fallback về local nếu LocalStack :4566 chưa chạy)

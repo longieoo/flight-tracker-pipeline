@@ -1,5 +1,5 @@
 -- =============================================================================
--- Snowflake Enterprise FinOps, Governance & Dynamic Tables (v3.2)
+-- Snowflake Enterprise FinOps, Governance & Dynamic Tables
 -- Chạy bằng ACCOUNTADMIN trong Snowflake Worksheet để kích hoạt:
 --   1. Resource Monitor (FinOps bảo vệ gói trial $400 credit)
 --   2. Data Governance Schema + Object Tagging (DATA_DOMAIN, DATA_TIER)

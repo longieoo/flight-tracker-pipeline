@@ -1,4 +1,4 @@
-"""Đo lường & đối chiếu định lượng giữa Local DuckDB và Real Cloud Snowflake (v3.2)."""
+"""Đo lường & đối chiếu định lượng giữa Local DuckDB và Real Cloud Snowflake."""
 
 from __future__ import annotations
 
@@ -132,11 +132,11 @@ def main() -> None:
 
         sf_cur.execute("SELECT model_name, is_selected, train_rows, val_rows, val_mae_kmh, val_rmse_kmh, val_r2 FROM FLIGHT_TRACKER_DB.TRANSFORMED.ML_MODEL_METRICS ORDER BY is_selected DESC, val_mae_kmh ASC")
         ml_metrics = sf_cur.fetchall()
+
+        sf_cur.execute("SELECT total_flights, airborne_flights, verified_route_pct, total_fact_states, total_weather_alerts, health_status FROM FLIGHT_TRACKER_DB.TRANSFORMED.MART_PIPELINE_HEALTH LIMIT 1")
+        health_row = sf_cur.fetchone()
     finally:
         sf_con.close()
-
-    with duckdb.connect(str(db_path), read_only=True) as con:
-        health_row = con.execute("SELECT total_flights, airborne_flights, verified_route_pct, total_fact_states, total_weather_alerts, health_status FROM TRANSFORMED.mart_pipeline_health LIMIT 1").fetchone()
 
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     lines = [

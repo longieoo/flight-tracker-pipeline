@@ -1,4 +1,4 @@
-"""Aviation Command Center v3.0 — Dual-Warehouse (Local DuckDB ⇄ Real Cloud Snowflake)."""
+"""Aviation Command Center — Dual-Warehouse (Local DuckDB ⇄ Real Cloud Snowflake)."""
 
 from __future__ import annotations
 

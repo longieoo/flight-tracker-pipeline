@@ -1,4 +1,4 @@
-"""Event-Driven Dual-Warehouse Loader v3.0 (LocalStack SQS -> DuckDB + Real Cloud Snowflake).
+"""Event-Driven Dual-Warehouse Loader (LocalStack SQS -> DuckDB + Real Cloud Snowflake).
 
 - Tự động tiêu thụ S3 Event Notifications từ LocalStack SQS (khi LocalStack đang chạy).
 - Nạp tăng trưởng idempotent (SHA-256 manifest) vào Local DuckDB với TimeZone = 'UTC'.

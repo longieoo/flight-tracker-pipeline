@@ -1,4 +1,4 @@
-"""CLI Orchestrator v3.0: LocalStack Lakehouse -> DuckDB + Real Cloud Snowflake -> dbt + Aviation ML."""
+"""CLI Orchestrator: LocalStack Lakehouse -> DuckDB + Real Cloud Snowflake -> dbt + Aviation ML."""
 
 from __future__ import annotations
 
@@ -238,7 +238,7 @@ def run_pipeline(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Chạy toàn bộ pipeline Flight Tracker Modern Data Stack v3.0.")
+    parser = argparse.ArgumentParser(description="Chạy toàn bộ pipeline Flight Tracker Modern Data Stack.")
     parser.add_argument("--snapshots", type=int, default=1, help="Số lượt lấy vị trí live OpenSky (mặc định: 1).")
     parser.add_argument("--snapshot-delay", type=int, default=12, help="Số giây nghỉ giữa các snapshot (mặc định: 12).")
     parser.add_argument("--skip-extract", action="store_true", help="Bỏ qua bước gọi API, chỉ nạp lại & chạy dbt/ML.")

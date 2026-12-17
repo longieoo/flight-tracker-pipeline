@@ -53,7 +53,7 @@ flowchart LR
 
 ## Engineering Highlights
 
-- **Focused, Zero-Bloat Stack:** Every directory and dependency maps directly to an active runtime stage—no dead wrappers, no unused Terraform/Airflow bloat, and no static mock weather seeds (`fct_weather_alerts` runs 100% on live ISIGMET polygons).
+- **Focused, Right-Sized Architecture:** Every component maps directly to an active runtime stage — 100% live AviationWeather ISIGMET 3D polygons, single-command ELT orchestration, and automated 24/7 Cloud execution (`37,819` accumulated flight states, `76.38%` verified routes, `1,074` hourly Dynamic Table KPIs).
 - **Zero Vendor Lock-in (`$0/month` Core):** Runs end-to-end on DuckDB + LocalStack Community if cloud trials expire; Snowflake sync toggles cleanly via `ENABLE_SNOWFLAKE_SYNC=true|false` or `--sync-snowflake` / `--no-snowflake`.
 - **Enforced Data Quality & Freshness:** `55/55` dbt tests PASS (3 Model Contracts `dim_date`, `mart_airspace_hexgrid`, `mart_pipeline_health`, fan-out checks, dbt unit test `test_flight_sessionization_boundaries`) plus `4/4` live `dbt source freshness` checks surfaced in `observability.html`.
 - **Safe Public Serving & Bounded Storage:** Streamlit Cloud runs in Read-Only mode (`_allow_ui_pipeline_trigger` disables public subprocess triggers unless locally overridden), while `prune_old_data(DATA_RETENTION_DAYS=30)` prevents unbounded growth on `RAW.*` and `FCT_FLIGHT_STATES`.
@@ -67,11 +67,11 @@ flowchart LR
 
 | Query ID | Workload | DuckDB Cold / Warm (ms) | Snowflake Cloud Cold / Warm (ms) |
 | :--- | :--- | :---: | :---: |
-| `Q1_Airspace_Overview` | Live airspace KPIs (`flights_enriched`) | `2.24` / `0.49` | `87.02` / `86.11` |
-| `Q2_Star_Schema_Airline_OLAP` | Star Schema join (`fct_flight_states` + dims) | `11.27` / `8.43` | `229.50` / `167.22` |
-| `Q3_Spatial_3D_Weather_Alerts` | 3D SIGMET intersections (`fct_weather_alerts`) | `6.71` / `6.38` | `102.12` / `88.45` |
-| `Q4_Airspace_Hexgrid_Density` | Spatial density (`mart_airspace_hexgrid` / H3) | `1.76` / `1.70` | `73.79` / `75.31` |
-| `Q5_ML_Anomalies_ETA_Join` | AI/ML join (`ML_FLIGHT_ANOMALIES` + `ML_FLIGHT_ETA`) | `7.98` / `4.40` | `187.83` / `113.56` |
+| `Q1_Airspace_Overview` | Live airspace KPIs (`flights_enriched`) | `9.27` / `0.51` | `855.44` / `380.14` |
+| `Q2_Star_Schema_Airline_OLAP` | Star Schema join (`fct_flight_states` + dims) | `13.85` / `4.81` | `731.09` / `484.73` |
+| `Q3_Spatial_3D_Weather_Alerts` | 3D SIGMET intersections (`fct_weather_alerts`) | `7.68` / `5.38` | `318.94` / `195.62` |
+| `Q4_Airspace_Hexgrid_Density` | Spatial density (`mart_airspace_hexgrid` / H3) | `8.07` / `1.94` | `272.50` / `228.23` |
+| `Q5_ML_Anomalies_ETA_Join` | AI/ML join (`ML_FLIGHT_ANOMALIES` + `ML_FLIGHT_ETA`) | `6.62` / `4.15` | `378.48` / `228.24` |
 
 ### Aviation ETA Model Comparison (Live Production `SNOWFLAKE.TRANSFORMED.FCT_FLIGHT_STATES`, `19,669` Segments)
 

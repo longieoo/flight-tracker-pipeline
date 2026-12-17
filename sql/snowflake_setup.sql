@@ -1,5 +1,5 @@
 -- =============================================================================
--- Snowflake Production RBAC + Lakehouse Setup Script (v3.0)
+-- Snowflake Production RBAC + Lakehouse Setup Script
 -- Region: AWS (e.g. ap-southeast-7.aws) | Warehouse: XSMALL (AUTO_SUSPEND = 60)
 -- Thay thế <RSA_PUBLIC_KEY> bằng chuỗi 1 dòng từ `python infra/generate_snowflake_key.py`
 -- =============================================================================

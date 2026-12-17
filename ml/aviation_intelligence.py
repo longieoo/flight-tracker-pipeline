@@ -1,4 +1,4 @@
-"""Aviation AI / ML Engine v3.2: Phase-Stratified Anomaly Detection & Real Trajectory ETA Model.
+"""Aviation AI / ML Engine: Phase-Stratified Anomaly Detection & Real Trajectory ETA Model.
 
 Không sử dụng dữ liệu sinh ngẫu nhiên (zero synthetic training):
 - Anomaly Detection: IsolationForest phân tầng theo pha bay (Climbing / Cruising / Descending / Airborne)

@@ -1,13 +1,11 @@
 name: 'flight_tracker_dbt'
-version: '3.0.0'
+version: '4.0.0'
 config-version: 2
 
 profile: 'flight_tracker_dbt'
 
 model-paths: ["models"]
-analysis-paths: ["analyses"]
 test-paths: ["tests"]
-seed-paths: ["seeds"]
 macro-paths: ["macros"]
 snapshot-paths: ["snapshots"]
 
@@ -26,10 +24,6 @@ models:
       +materialized: view
     marts:
       +materialized: table
-
-seeds:
-  flight_tracker_dbt:
-    +quote_columns: false
 
 snapshots:
   flight_tracker_dbt:

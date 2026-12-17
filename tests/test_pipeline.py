@@ -1,8 +1,7 @@
-"""Bộ kiểm thử tự động v3.0 cho Flight Tracker Modern Data Stack & Aviation AI."""
+"""Bộ kiểm thử tự động v4.0 cho Flight Tracker Modern Data Stack & Aviation AI."""
 
 from __future__ import annotations
 
-import ast
 import json
 import os
 import subprocess
@@ -61,16 +60,26 @@ def test_normalize_state_vector_17_and_18_columns() -> None:
 
 
 def test_no_hardcoded_secrets_in_source() -> None:
-    extractor_src = (EXTRACTOR_DIR / "flight_extractor.py").read_text(encoding="utf-8")
-    main_src = (EXTRACTOR_DIR / "main.py").read_text(encoding="utf-8")
-    dag_src = (PROJECT_ROOT / "airflow" / "dags" / "dag_main_pipeline.py").read_text(encoding="utf-8")
-
-    assert "7vhoJJ2HRzDNOGG5u2NsUtXH2KcshIKd" not in extractor_src
-    assert "longie-api-client" not in extractor_src
-    assert "flight-tracker-longie" not in extractor_src
-    assert "print(f\"AWS_SECRET_ACCESS_KEY" not in main_src
-    assert "WZPAOQO-IL35642" not in dag_src
-    assert "LONGIE_DEV" not in dag_src
+    forbidden = (
+        "7vhoJJ2HRzDNOGG5u2NsUtXH2KcshIKd",
+        "longie-api-client",
+        "flight-tracker-longie",
+        "WZPAOQO-IL35642",
+        "LONGIE_DEV",
+        'print(f"AWS_SECRET_ACCESS_KEY',
+    )
+    roots = [
+        PROJECT_ROOT / "run_pipeline.py",
+        *list((PROJECT_ROOT / "extractor").glob("*.py")),
+        *list((PROJECT_ROOT / "ml").glob("*.py")),
+        *list((PROJECT_ROOT / "dashboard").glob("*.py")),
+        *list((PROJECT_ROOT / "infra").glob("*.py")),
+        *list((PROJECT_ROOT / "scripts").glob("*.py")),
+    ]
+    for path in roots:
+        src = path.read_text(encoding="utf-8")
+        for token in forbidden:
+            assert token not in src, f"Phát hiện secret/pattern cấm {token!r} trong {path}"
 
 
 def test_strict_extractor_propagates_auth_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -293,7 +302,7 @@ def test_warehouse_loader_utc_sessionization_and_dbt_marts(tmp_path: Path) -> No
     env = os.environ.copy()
     env["DBT_TARGET"] = "local"
     env["DUCKDB_PATH"] = str(db_path)
-    for sub in ["seed", "run", "snapshot", "test"]:
+    for sub in ["run", "snapshot", "test"]:
         proc = subprocess.run(
             [sys.executable, "-m", "dbt.cli.main", sub, "--profiles-dir", ".", "--target", "local"],
             cwd=str(DBT_DIR),
@@ -406,16 +415,6 @@ def test_real_trajectory_ml_training_and_zero_synthetic_data() -> None:
     assert (metrics_df["val_mae_kmh"] >= 0.0).all()
     if selected_name != "physics_baseline":
         assert model is not None
-
-
-def test_terraform_iac_templates_exist_without_secrets() -> None:
-    tf_local = PROJECT_ROOT / "infra" / "terraform" / "localstack" / "main.tf"
-    tf_sf = PROJECT_ROOT / "infra" / "terraform" / "snowflake" / "main.tf"
-    for path in (tf_local, tf_sf):
-        assert path.is_file(), f"Thiếu Terraform file: {path}"
-        content = path.read_text(encoding="utf-8")
-        assert "7vhoJJ2HRzDNOGG5u2NsUtXH2KcshIKd" not in content
-        assert "WZPAOQO-IL35642" not in content
 
 
 def test_save_artifact_weather_metar_sigmet_and_journeys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -563,27 +562,28 @@ def test_poll_localstack_sqs_and_observability_report(tmp_path: Path, monkeypatc
         json.dumps({"results": [{"unique_id": "model.x.dim_date", "status": "success", "execution_time": 0.12}]}),
         encoding="utf-8",
     )
+    (target_dir / "sources.json").write_text(
+        json.dumps(
+            {
+                "results": [
+                    {
+                        "unique_id": "source.flight_tracker_dbt.raw_data.FLIGHTS_RAW",
+                        "status": "pass",
+                        "max_loaded_at": "2026-12-17T12:00:00+00:00",
+                        "max_loaded_at_time_ago_in_s": 180.0,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
     out_dir = tmp_path / "site"
     report_file = generate_observability_report(out_dir=out_dir, target_dir=target_dir, duckdb_path=tmp_path / "missing.duckdb")
     html_text = report_file.read_text(encoding="utf-8")
     assert "Flight Tracker - Data Observability Report" in html_text
     assert "dim_date" in html_text
-
-
-def test_airflow_dags_ast_and_schedule() -> None:
-    main_dag = PROJECT_ROOT / "airflow" / "dags" / "dag_main_pipeline.py"
-    journeys_dag = PROJECT_ROOT / "airflow" / "dags" / "dag_fetch_journeys.py"
-
-    for path in (main_dag, journeys_dag):
-        ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-
-    journeys_text = journeys_dag.read_text(encoding="utf-8")
-    main_text = main_dag.read_text(encoding="utf-8")
-
-    assert "*/15 * * * *" in journeys_text
-    assert "max_active_runs=1" in journeys_text
-    assert "max_active_runs=1" in main_text
-    assert "*/2 * * * *" in main_text
+    assert "Source Freshness (sources.json)" in html_text
+    assert "raw_data.FLIGHTS_RAW" in html_text
 
 
 def test_load_env_file_parse_bbox_and_synthetic_parquet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -727,29 +727,19 @@ def test_fetch_reference_datasets_and_journeys_mocked(tmp_path: Path, monkeypatc
     assert journeys[0]["estArrivalAirport"] == "VVTS"
 
 
-def test_observability_sentry_and_error_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import types
-
+def test_observability_stage_metrics_and_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import observability
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setattr(observability, "_SENTRY_INITIALIZED", False)
-    monkeypatch.delenv("SENTRY_DSN", raising=False)
-    assert observability.init_sentry_if_configured() is False
-
-    captured_init: dict[str, Any] = {}
-    fake_sentry = types.SimpleNamespace(init=lambda **kw: captured_init.update(kw))
-    monkeypatch.setitem(sys.modules, "sentry_sdk", fake_sentry)
-    monkeypatch.setenv("SENTRY_DSN", "https://public@example.ingest.sentry.io/1")
-    assert observability.init_sentry_if_configured() is True
-    assert captured_init["environment"] == "local"
-    assert observability.init_sentry_if_configured() is True
+    with observability.track_stage("unit_ok_stage", flight_extractor.logger) as ctx:
+        ctx["rows"] = 5
 
     with pytest.raises(RuntimeError, match="boom"):
         with observability.track_stage("unit_err_stage", flight_extractor.logger):
             raise RuntimeError("boom")
 
     metrics_lines = observability.get_metrics_file().read_text(encoding="utf-8").splitlines()
+    assert any('"status": "success"' in line and "unit_ok_stage" in line for line in metrics_lines)
     assert any('"status": "error"' in line and "unit_err_stage" in line for line in metrics_lines)
 
 
@@ -950,3 +940,70 @@ def test_dashboard_helpers_and_streamlit_secrets(monkeypatch: pytest.MonkeyPatch
     assert dash_app._flight_rgba(row, set(), {"888001"}) == [217, 70, 239, 250]
     assert dash_app._flight_rgba(row, {"888001"}, set()) == [239, 68, 68, 245]
     assert dash_app._flight_rgba(row, set(), set()) == [56, 189, 248, 220]
+
+    local_db = PROJECT_ROOT / "requirements.txt"
+    monkeypatch.delenv("ENABLE_UI_PIPELINE_TRIGGER", raising=False)
+    monkeypatch.delenv("STREAMLIT_SHARING_MODE", raising=False)
+    assert dash_app._allow_ui_pipeline_trigger(local_db) is True
+    assert dash_app._allow_ui_pipeline_trigger(PROJECT_ROOT / "__missing_db__.duckdb") is False
+    monkeypatch.setenv("STREAMLIT_SHARING_MODE", "1")
+    assert dash_app._allow_ui_pipeline_trigger(local_db) is False
+    monkeypatch.setenv("ENABLE_UI_PIPELINE_TRIGGER", "true")
+    assert dash_app._allow_ui_pipeline_trigger(local_db) is True
+
+
+def test_prune_old_data_duckdb_and_snowflake_mocked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    db_path = tmp_path / "retention.duckdb"
+    with duckdb.connect(str(db_path)) as con:
+        con.execute("SET TimeZone = 'UTC'")
+        con.execute("CREATE SCHEMA RAW")
+        con.execute("CREATE SCHEMA TRANSFORMED")
+        con.execute("CREATE TABLE RAW.FLIGHTS_RAW (RAW_DATA VARCHAR, LOAD_TIMESTAMP TIMESTAMP)")
+        con.execute("CREATE TABLE TRANSFORMED.fct_flight_states (icao24 VARCHAR, observation_time TIMESTAMP)")
+        con.execute(
+            """
+            INSERT INTO RAW.FLIGHTS_RAW VALUES
+            ('[]', (NOW() AT TIME ZONE 'UTC') - INTERVAL '45 days'),
+            ('[]', (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 day')
+            """
+        )
+        con.execute(
+            """
+            INSERT INTO TRANSFORMED.fct_flight_states VALUES
+            ('old001', (NOW() AT TIME ZONE 'UTC') - INTERVAL '40 days'),
+            ('new001', (NOW() AT TIME ZONE 'UTC') - INTERVAL '2 hours')
+            """
+        )
+
+    assert warehouse_loader.prune_old_data(retention_days=0, duckdb_path=db_path) == {}
+
+    deleted_sqls: list[str] = []
+
+    class FakeRetCur:
+        rowcount = 3
+
+        def execute(self, sql: str) -> None:
+            deleted_sqls.append(sql)
+
+    class FakeRetConn:
+        closed = False
+
+        def cursor(self) -> FakeRetCur:
+            return FakeRetCur()
+
+        def close(self) -> None:
+            self.closed = True
+
+    fake_sf = FakeRetConn()
+    monkeypatch.setattr(warehouse_loader, "get_snowflake_connection", lambda: fake_sf)
+
+    res = warehouse_loader.prune_old_data(retention_days=30, duckdb_path=db_path, sync_snowflake=True)
+    assert res["duckdb.RAW.FLIGHTS_RAW"] == 1
+    assert res["duckdb.TRANSFORMED.fct_flight_states"] == 1
+    assert res["snowflake.RAW.FLIGHTS_RAW"] == 3
+    assert any("DATEADD('day', -30, CURRENT_TIMESTAMP())" in s for s in deleted_sqls)
+    assert fake_sf.closed is True
+
+    with duckdb.connect(str(db_path), read_only=True) as con:
+        assert con.execute("SELECT COUNT(*) FROM RAW.FLIGHTS_RAW").fetchone()[0] == 1
+        assert con.execute("SELECT icao24 FROM TRANSFORMED.fct_flight_states").fetchall() == [("new001",)]

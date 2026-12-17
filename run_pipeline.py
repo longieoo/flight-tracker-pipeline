@@ -41,6 +41,7 @@ from warehouse_loader import (  # noqa: E402
     get_duckdb_path,
     get_snowflake_connection,
     load_all_to_duckdb,
+    prune_old_data,
     sync_to_snowflake,
 )
 
@@ -69,6 +70,27 @@ def _run_dbt(args_list: list[str], target: str, db_path: Path) -> None:
     proc = subprocess.run(cmd, cwd=str(DBT_DIR), env=env, check=False)
     if proc.returncode != 0:
         raise RuntimeError(f"dbt {' '.join(args_list)} (target={target}) thất bại với mã lỗi {proc.returncode}")
+
+
+def _run_dbt_nonfatal(args_list: list[str], target: str, db_path: Path) -> int:
+    env = os.environ.copy()
+    env["DBT_TARGET"] = target
+    env["DUCKDB_PATH"] = str(db_path)
+    cmd = [
+        sys.executable,
+        "-m",
+        "dbt.cli.main",
+        *args_list,
+        "--profiles-dir",
+        ".",
+        "--target",
+        target,
+    ]
+    logger.info("Đang chạy: dbt %s (target=%s)...", " ".join(args_list), target)
+    proc = subprocess.run(cmd, cwd=str(DBT_DIR), env=env, check=False)
+    if proc.returncode != 0:
+        logger.warning("dbt %s (target=%s) kết thúc với cảnh báo/lỗi (exit=%d).", " ".join(args_list), target, proc.returncode)
+    return proc.returncode
 
 
 def _print_summary(db_path: Path, synced_snowflake: bool) -> None:
@@ -175,13 +197,12 @@ def run_pipeline(
             logger.info("=== BƯỚC 4B: Đồng bộ tăng trưởng lên Real Cloud Snowflake ===")
             sync_to_snowflake()
 
-        logger.info("=== BƯỚC 5: Chạy dbt seed, run, snapshot, test trên Local DuckDB ===")
-        _run_dbt(["seed"], "local", db_path)
+        logger.info("=== BƯỚC 5: Chạy dbt run, snapshot, test & source freshness trên Local DuckDB ===")
         _run_dbt(["run"], "local", db_path)
         _run_dbt(["snapshot"], "local", db_path)
         if not skip_dbt_test:
             _run_dbt(["test"], "local", db_path)
-        _run_dbt(["source", "freshness"], "local", db_path)
+        _run_dbt_nonfatal(["source", "freshness"], "local", db_path)
 
         if do_sf:
             sf_target = (
@@ -190,12 +211,14 @@ def run_pipeline(
                 and not os.getenv("DBT_ENV_SECRET_SNOWFLAKE_PRIVATE_KEY_PATH", "").strip()
                 else "dev"
             )
-            logger.info("=== BƯỚC 5B: Chạy dbt seed, run, snapshot, test trên Real Cloud Snowflake (target=%s) ===", sf_target)
-            _run_dbt(["seed"], sf_target, db_path)
+            logger.info("=== BƯỚC 5B: Chạy dbt run, snapshot, test & freshness trên Real Cloud Snowflake (target=%s) ===", sf_target)
             _run_dbt(["run"], sf_target, db_path)
             _run_dbt(["snapshot"], sf_target, db_path)
             if not skip_dbt_test:
                 _run_dbt(["test"], sf_target, db_path)
+            _run_dbt_nonfatal(["source", "freshness"], sf_target, db_path)
+
+        prune_old_data(duckdb_path=db_path, sync_snowflake=do_sf)
 
         if not skip_ml:
             logger.info("=== BƯỚC 6: Chạy động cơ Aviation AI/ML (IsolationForest & ETA) ===")

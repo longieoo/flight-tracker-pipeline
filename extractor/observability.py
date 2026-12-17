@@ -1,4 +1,4 @@
-"""Structured observability, stage timing metrics và tích hợp Sentry tùy chọn."""
+"""Structured telemetry & stage timing metrics for the pipeline."""
 
 from __future__ import annotations
 
@@ -12,28 +12,6 @@ from pathlib import Path
 from typing import Any, Iterator
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-_SENTRY_INITIALIZED = False
-
-
-def init_sentry_if_configured() -> bool:
-    global _SENTRY_INITIALIZED
-    if _SENTRY_INITIALIZED:
-        return True
-    dsn = os.getenv("SENTRY_DSN", "").strip()
-    if not dsn:
-        return False
-    try:
-        import sentry_sdk  # type: ignore
-
-        sentry_sdk.init(
-            dsn=dsn,
-            traces_sample_rate=float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0.2")),
-            environment=os.getenv("PIPELINE_ENV", "local"),
-        )
-        _SENTRY_INITIALIZED = True
-        return True
-    except Exception:
-        return False
 
 
 def get_metrics_file() -> Path:
@@ -60,7 +38,6 @@ def record_metric(stage: str, status: str, duration_s: float, details: dict[str,
 
 @contextmanager
 def track_stage(stage: str, logger: logging.Logger | None = None) -> Iterator[dict[str, Any]]:
-    init_sentry_if_configured()
     ctx: dict[str, Any] = {}
     t0 = time.perf_counter()
     try:

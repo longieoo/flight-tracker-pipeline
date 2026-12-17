@@ -61,6 +61,26 @@ def _fetch_ml_metrics(duckdb_path: Path) -> list[dict[str, Any]]:
             return []
 
 
+def _load_freshness_results(dbt_target: Path) -> list[dict[str, Any]]:
+    payload = _load_json(dbt_target / "sources.json")
+    rows: list[dict[str, Any]] = []
+    for item in payload.get("results", []):
+        uid = str(item.get("unique_id", ""))
+        status = str(item.get("status", "unknown")).upper()
+        max_loaded = str(item.get("max_loaded_at") or "N/A")
+        snap_s = item.get("max_loaded_at_time_ago_in_s")
+        age_str = f"{float(snap_s) / 60.0:.1f} min" if snap_s is not None else "N/A"
+        rows.append(
+            {
+                "source": uid.replace("source.flight_tracker_dbt.", ""),
+                "status": status,
+                "max_loaded": max_loaded[:19].replace("T", " "),
+                "age": age_str,
+            }
+        )
+    return rows
+
+
 def generate_observability_report(
     out_dir: Path,
     target_dir: Path | None = None,
@@ -75,6 +95,7 @@ def generate_observability_report(
     run_results = _load_json(dbt_target / "run_results.json")
     health = _fetch_health_row(db_file)
     ml_rows = _fetch_ml_metrics(db_file)
+    freshness_rows = _load_freshness_results(dbt_target)
 
     nodes: dict[str, Any] = manifest.get("nodes", {})
     models = [n for n in nodes.values() if n.get("resource_type") == "model"]
@@ -156,6 +177,27 @@ def generate_observability_report(
       </table>
     </section>"""
 
+    freshness_section_html = ""
+    if freshness_rows:
+        fresh_pass = sum(1 for r in freshness_rows if r["status"] == "PASS")
+        cards.append(("Source Freshness", f"{fresh_pass}/{len(freshness_rows)} PASS"))
+        f_trs = []
+        for r in freshness_rows:
+            st_cls = "ok" if r["status"] == "PASS" else ("warn" if r["status"] == "WARN" else "err")
+            f_trs.append(
+                f"<tr><td><code>{html.escape(r['source'])}</code></td>"
+                f"<td><span class='badge {st_cls}'>{html.escape(r['status'])}</span></td>"
+                f"<td>{html.escape(r['max_loaded'])}</td><td>{html.escape(r['age'])}</td></tr>"
+            )
+        freshness_section_html = f"""
+    <section class="panel">
+      <h2>Source Freshness (sources.json)</h2>
+      <table>
+        <thead><tr><th>Source</th><th>Status</th><th>Max Loaded UTC</th><th>Age</th></tr></thead>
+        <tbody>{"".join(f_trs)}</tbody>
+      </table>
+    </section>"""
+
     cards_html = "\n".join(
         f"<div class='card'><div class='label'>{html.escape(k)}</div><div class='val'>{html.escape(v)}</div></div>"
         for k, v in cards
@@ -219,6 +261,7 @@ def generate_observability_report(
 
     <section class="grid">{cards_html}</section>
     {ml_section_html}
+    {freshness_section_html}
     <section class="panel">
       <h2>Enforced dbt Model Contracts ({len(contracted_models)})</h2>
       <div>{contracts_pills or "<span class='sub'>No contracts detected</span>"}</div>

@@ -6,12 +6,12 @@
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-An end-to-end **Modern Data Stack (ELT)** pipeline that ingests live ADS-B flight telemetry, 3D hazardous weather polygons (**ISIGMET**), airport **METAR**, and aircraft/route metadata into an idempotent **Dual-Warehouse Lakehouse (DuckDB + Optional Snowflake Cloud)**—governed by **dbt Core** model contracts, incremental fact tables, SCD Type 2 snapshots, spatial intersections, and historical trajectory ML models.
+An end-to-end **Modern Data Stack (ELT)** pipeline that ingests live ADS-B flight telemetry, 3D hazardous weather polygons (**ISIGMET**), airport **METAR**, and aircraft/route metadata into an idempotent **Dual-Warehouse Lakehouse (DuckDB + Optional Snowflake Cloud)**—governed by **dbt Core** model contracts, source freshness checks, incremental fact tables, SCD Type 2 snapshots, spatial intersections, 30-day data retention, and historical trajectory ML models.
 
-Designed around **Zero Vendor Lock-in (`$0/month` core)**: everything runs locally forever on open-source DuckDB + LocalStack Community, while optionally dual-syncing to Snowflake Cloud Enterprise features (`RSA Key-Pair`, Dynamic Tables, Object Tags, Resource Monitor, Uber H3).
+Designed around **Zero Vendor Lock-in (`$0/month` core)**: every layer runs locally forever on open-source DuckDB + LocalStack Community, while optionally dual-syncing to Snowflake Cloud Enterprise (`RSA Key-Pair`, Dynamic Tables, Object Tags, Resource Monitor, Uber H3).
 
 ### Live Deployments
-- **Interactive 3D Dashboard (Streamlit Cloud):** https://flight-tracker-pipeline.streamlit.app
+- **Interactive 3D Dashboard (Streamlit Cloud — Read-Only):** https://flight-tracker-pipeline.streamlit.app
 - **dbt Docs & Lineage Graph (GitHub Pages):** https://longieoo.github.io/flight-tracker-pipeline/
 - **Live Data Observability Report (GitHub Pages):** https://longieoo.github.io/flight-tracker-pipeline/observability.html
 
@@ -23,16 +23,16 @@ Designed around **Zero Vendor Lock-in (`$0/month` core)**: everything runs local
 flowchart LR
     SRC[("Live Feeds & Refs<br/>OpenSky + SIGMET/METAR + ADSBdb")] --> EXT["Python Extractor &<br/>SHA-256 Manifest"]
     EXT --> LAKE[("Bronze Lake<br/>LocalStack S3/SQS + Parquet")]
-    EXT --> DK[("Local DuckDB<br/>RAW -> TRANSFORMED")]
+    EXT --> DK[("Local DuckDB<br/>30d Retention + UTC")]
     LAKE --> DK
     LAKE --> SF[("Snowflake Cloud<br/>Optional PUT + COPY")]
     DK --> DBT["dbt Core Transform<br/>Staging + SCD2 + Star"]
     SF --> DBT
-    DBT --> GATE{"55-Check dbt &<br/>Contract Gate"}
+    DBT --> GATE{"55-Check dbt &<br/>Freshness Gate"}
     GATE -->|pass| GOLD[("Gold Star Schema<br/>3D SIGMET + Uber H3")]
     GATE -->|fail| RETAIN["Retain Last Healthy<br/>& Fail CI / Alert"]
     GOLD --> ML["Aviation AI/ML<br/>IsolationForest + ETA"]
-    GOLD --> UI["Streamlit Cloud<br/>3D Command Center"]
+    GOLD --> UI["Streamlit Cloud<br/>Read-Only 3D UI"]
     ML --> UI
     GOLD --> OBS["GitHub Pages<br/>dbt Docs + Observability"]
 ```
@@ -40,24 +40,24 @@ flowchart LR
 | Layer | Location | Purpose |
 | :--- | :--- | :--- |
 | **Ingestion** | [`extractor/flight_extractor.py`](extractor/flight_extractor.py) | Fetches OpenSky OAuth2 ADS-B vectors, AviationWeather live ISIGMET GeoJSON & METAR JSON, ADSBdb aircraft/routes (cached), and OurAirports/OpenFlights reference data. |
-| **Bronze Lake & Events** | [`extractor/warehouse_loader.py`](extractor/warehouse_loader.py), [`docker-compose.lakehouse.yaml`](docker-compose.lakehouse.yaml) | Writes UTC Hive-partitioned Parquet/JSON (`dt=YYYY-MM-DD/hour=HH`) to local lake + LocalStack Community S3 (`s3:ObjectCreated:*` -> SQS + DLQ). |
-| **Dual-Warehouse Loader** | [`extractor/warehouse_loader.py`](extractor/warehouse_loader.py) | Idempotent loading via SHA-256 `_INGESTION_MANIFEST` into DuckDB (`$0` local) and optional Snowflake Cloud (`PUT` + `COPY INTO` via RSA key-pair). |
-| **Transform & Contracts** | [`flight_dbt/`](flight_dbt/) | 23 cross-DB dbt models (`local` DuckDB & `dev`/`dev_inline` Snowflake), `snap_aircraft` SCD Type 2, `fct_flight_states` incremental table, 3 enforced contracts, and 55 dbt data + unit tests. |
-| **Enterprise & IaC** | [`sql/snowflake_enterprise.sql`](sql/snowflake_enterprise.sql), [`infra/terraform/`](infra/terraform/) | FinOps `FLIGHT_TRACKER_MONITOR` (`20 credits/mo`), `GOVERNANCE` Object Tags, `DT_AIRSPACE_HOURLY_KPI` Dynamic Table, plus Terraform modules for LocalStack and Snowflake. |
-| **Aviation AI/ML** | [`ml/aviation_intelligence.py`](ml/aviation_intelligence.py) | Trains phase-stratified `IsolationForest` anomaly detectors and compares `physics_baseline` vs `ridge_regression` vs `gradient_boosting` ETA models via `GroupShuffleSplit(flight_session_id)` on real Snowflake history (`zero synthetic training`). |
-| **Orchestration & CI/CD** | [`airflow/dags/`](airflow/dags/), [`.github/workflows/`](.github/workflows/) | Apache Airflow 2.10.5 Celery cluster (`:8081`), GitHub Actions CI (`ruff` + `pytest --cov` + `dbt parse`), and 24/7 cron ELT (`every 3h`) auto-publishing to GitHub Pages. |
-| **Serving & Observability** | [`dashboard/app.py`](dashboard/app.py), [`scripts/generate_observability_report.py`](scripts/generate_observability_report.py) | Hot-switchable Streamlit + PyDeck 3D Command Center (`DuckDB <-> Snowflake Cloud`) and static Data Observability HTML with live ML & dbt test telemetry. |
-| **Testing & Benchmark** | [`tests/test_pipeline.py`](tests/test_pipeline.py), [`scripts/benchmark_warehouses.py`](scripts/benchmark_warehouses.py) | 18 unit/integration tests (`85%` coverage across `extractor` + `ml`) and automated DuckDB vs Snowflake SQL latency benchmarking. |
+| **Bronze Lake & Events** | [`infra/provision_localstack.py`](infra/provision_localstack.py), [`docker-compose.lakehouse.yaml`](docker-compose.lakehouse.yaml) | Provisions LocalStack S3 (`s3:ObjectCreated:*` -> SQS + DLQ) and stores UTC Hive-partitioned Parquet/JSON (`dt=YYYY-MM-DD/hour=HH`). |
+| **Dual-Warehouse & Retention** | [`extractor/warehouse_loader.py`](extractor/warehouse_loader.py), [`run_pipeline.py`](run_pipeline.py) | Idempotent loading via SHA-256 `_INGESTION_MANIFEST` into DuckDB (`$0` local) & optional Snowflake Cloud (`PUT` + `COPY INTO` via RSA key-pair), plus `prune_old_data()` enforcing a rolling 30-day retention window. |
+| **Transform & Contracts** | [`flight_dbt/`](flight_dbt/) | 23 cross-DB dbt models (`local` DuckDB & `dev`/`dev_inline` Snowflake), `snap_aircraft` SCD Type 2, `fct_flight_states` incremental table, 3 enforced contracts, `dbt source freshness`, and 55 data + unit tests. |
+| **Snowflake Governance** | [`sql/snowflake_setup.sql`](sql/snowflake_setup.sql), [`sql/snowflake_enterprise.sql`](sql/snowflake_enterprise.sql) | Least-privilege RBAC (`FLIGHT_TRACKER_ROLE`), FinOps `FLIGHT_TRACKER_MONITOR` (`20 credits/mo`), `GOVERNANCE` Object Tags, and `DT_AIRSPACE_HOURLY_KPI` Dynamic Table. |
+| **Aviation AI/ML** | [`ml/aviation_intelligence.py`](ml/aviation_intelligence.py) | Trains phase-stratified `IsolationForest` anomaly detectors and compares `physics_baseline` vs `ridge_regression` vs `gradient_boosting` ETA models via `GroupShuffleSplit(flight_session_id)` on real accumulated trajectory history (`zero synthetic training`). |
+| **Orchestration & CI/CD** | [`.github/workflows/`](.github/workflows/) | `ci.yml` (`ruff` + `pytest --cov` + `dbt parse`), `scheduled-elt.yml` (24/7 cron every 3h ingesting 3 snapshots, updating Snowflake/ML, publishing `dbt Docs` + live `observability.html` to Pages). |
+| **Serving & Observability** | [`dashboard/app.py`](dashboard/app.py), [`scripts/generate_observability_report.py`](scripts/generate_observability_report.py) | Hot-switchable Streamlit + PyDeck 3D Command Center (Read-Only Cloud guard on public hosting) and static Observability HTML reporting `sources.json` freshness, dbt test health, and `ML_MODEL_METRICS`. |
+| **Testing & Benchmark** | [`tests/test_pipeline.py`](tests/test_pipeline.py), [`scripts/benchmark_warehouses.py`](scripts/benchmark_warehouses.py) | 17 unit/integration tests (`86%` coverage across `extractor` + `ml`) and automated DuckDB vs Snowflake SQL latency benchmarking. |
 
 ---
 
 ## Engineering Highlights
 
-- **Zero Vendor Lock-in (`$0/month` Sustainable Core):** Runs end-to-end on DuckDB + LocalStack Community if cloud trials expire; Snowflake sync toggles cleanly via `ENABLE_SNOWFLAKE_SYNC=true|false` or `--sync-snowflake` / `--no-snowflake`.
-- **Enforced Data Quality (`55/55` dbt Tests):** Includes dbt Model Contracts (`dim_date`, `mart_airspace_hexgrid`, `mart_pipeline_health`), custom `assert_no_fanout_flights_enriched`, dbt unit test `test_flight_sessionization_boundaries`, and strict `UTC` normalization.
-- **Geospatial 3D & Uber H3 Analytics:** Detects 3D aircraft intersections with active **ISIGMET** storm polygons (`ST_INTERSECTS` on Snowflake `GEOGRAPHY` / ray-casting + altitude bounds on DuckDB) and aggregates airspace traffic grids (`H3` on Snowflake / spatial grid on DuckDB).
-- **Cloud-History ML on Real Trajectories:** `_load_snowflake_ml_history()` reads accumulated multi-day `SNOWFLAKE.TRANSFORMED.FCT_FLIGHT_STATES` history so stateless GitHub Actions cron runs continuously improve model validation metrics without synthetic data leakage.
-- **Automated 24/7 Cloud Publishing:** Every 3 hours, [`scheduled-elt.yml`](.github/workflows/scheduled-elt.yml) ingests 3 live OpenSky snapshots (`--snapshot-delay 25`), updates Snowflake + ML models, rebuilds `dbt Docs` + `observability.html`, and deploys straight to GitHub Pages.
+- **Focused, Zero-Bloat Stack:** Every directory and dependency maps directly to an active runtime stage—no dead wrappers, no unused Terraform/Airflow bloat, and no static mock weather seeds (`fct_weather_alerts` runs 100% on live ISIGMET polygons).
+- **Zero Vendor Lock-in (`$0/month` Core):** Runs end-to-end on DuckDB + LocalStack Community if cloud trials expire; Snowflake sync toggles cleanly via `ENABLE_SNOWFLAKE_SYNC=true|false` or `--sync-snowflake` / `--no-snowflake`.
+- **Enforced Data Quality & Freshness:** `55/55` dbt tests PASS (3 Model Contracts `dim_date`, `mart_airspace_hexgrid`, `mart_pipeline_health`, fan-out checks, dbt unit test `test_flight_sessionization_boundaries`) plus `4/4` live `dbt source freshness` checks surfaced in `observability.html`.
+- **Safe Public Serving & Bounded Storage:** Streamlit Cloud runs in Read-Only mode (`_allow_ui_pipeline_trigger` disables public subprocess triggers unless locally overridden), while `prune_old_data(DATA_RETENTION_DAYS=30)` prevents unbounded growth on `RAW.*` and `FCT_FLIGHT_STATES`.
+- **Cloud-History ML on Real Trajectories:** `_load_snowflake_ml_history()` reads accumulated multi-day `SNOWFLAKE.TRANSFORMED.FCT_FLIGHT_STATES` history (`19,669` real trajectory segments), pushing validation `R²` to **`0.9665`**.
 
 ---
 
@@ -73,13 +73,13 @@ flowchart LR
 | `Q4_Airspace_Hexgrid_Density` | Spatial density (`mart_airspace_hexgrid` / H3) | `1.76` / `1.70` | `73.79` / `75.31` |
 | `Q5_ML_Anomalies_ETA_Join` | AI/ML join (`ML_FLIGHT_ANOMALIES` + `ML_FLIGHT_ETA`) | `7.98` / `4.40` | `187.83` / `113.56` |
 
-### Aviation ETA Model Comparison (Live `SNOWFLAKE.TRANSFORMED.FCT_FLIGHT_STATES`, `4,346` Segments)
+### Aviation ETA Model Comparison (Live Production `SNOWFLAKE.TRANSFORMED.FCT_FLIGHT_STATES`, `19,669` Segments)
 
 | Model | Selected | Train / Val Segments | Val MAE (km/h) | Val RMSE (km/h) | Val R² |
 | :--- | :---: | :---: | ---: | ---: | ---: |
-| `physics_baseline` | Yes | `3,424` / `922` | `27.223` | `70.693` | `0.8530` |
-| `ridge_regression` | Benchmark | `3,424` / `922` | `30.589` | `66.902` | `0.8684` |
-| `gradient_boosting` | Benchmark | `3,424` / `922` | `32.118` | `68.371` | `0.8625` |
+| `physics_baseline` | Yes | `15,656` / `4,013` | `15.907` | `36.185` | `0.9645` |
+| `ridge_regression` | Benchmark | `15,656` / `4,013` | `16.054` | `35.456` | `0.9659` |
+| `gradient_boosting` | Benchmark | `15,656` / `4,013` | `16.161` | `35.153` | `0.9665` |
 
 ---
 
@@ -110,12 +110,11 @@ python infra/provision_localstack.py
 python run_pipeline.py --snapshots 3 --snapshot-delay 25 --sync-snowflake
 ```
 
-### 3. Quality Gates, Coverage & Orchestration
+### 3. Quality Gates, Coverage & Static Site Verification
 ```powershell
 ruff check extractor ml dashboard infra scripts tests run_pipeline.py
 pytest -v --cov=extractor --cov=ml --cov-report=term-missing
-# Full Docker Airflow Celery cluster (Web UI :8081)
-docker compose -f airflow/docker-compose.yaml up -d --build
+python scripts/bootstrap_ci_docs.py --out-dir _site
 ```
 
 ---
@@ -124,5 +123,4 @@ docker compose -f airflow/docker-compose.yaml up -d --build
 
 - [Architecture Details & Full Data Dictionary](docs/ARCHITECTURE_AND_DATA_DICTIONARY.md)
 - [DuckDB vs Snowflake Benchmark Report](docs/BENCHMARK_REPORT.md)
-- [Snowflake Enterprise FinOps, Governance & Dynamic Tables](sql/snowflake_enterprise.sql)
-- [Terraform IaC (LocalStack & Snowflake)](infra/terraform/)
+- [Snowflake Base & Enterprise SQL](sql/snowflake_enterprise.sql)

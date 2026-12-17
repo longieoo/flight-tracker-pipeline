@@ -503,9 +503,77 @@ def sync_to_snowflake(data_dir: Path | None = None) -> dict[str, Any]:
             con.close()
 
 
+def prune_old_data(
+    retention_days: int | None = None,
+    duckdb_path: Path | None = None,
+    sync_snowflake: bool = False,
+) -> dict[str, int]:
+    """Dọn dẹp dữ liệu quá hạn (mặc định 30 ngày) để tránh phình bảng RAW và FCT_FLIGHT_STATES."""
+    days = retention_days if retention_days is not None else int(os.getenv("DATA_RETENTION_DAYS", "30"))
+    if days <= 0:
+        return {}
+
+    deleted: dict[str, int] = {}
+    targets: list[tuple[str, str]] = [
+        ("RAW.FLIGHTS_RAW", "LOAD_TIMESTAMP"),
+        ("RAW.FLIGHTS_JOURNEY_RAW", "LOAD_TIMESTAMP"),
+        ("RAW.WEATHER_SIGMET_RAW", "LOAD_TIMESTAMP"),
+        ("RAW.WEATHER_METAR_RAW", "LOAD_TIMESTAMP"),
+        ("TRANSFORMED.fct_flight_states", "observation_time"),
+    ]
+
+    db_file = duckdb_path or get_duckdb_path()
+    if db_file.is_file():
+        with duckdb.connect(str(db_file)) as con:
+            con.execute("SET TimeZone = 'UTC'")
+            for tbl, col in targets:
+                schema_name, table_name = tbl.split(".", 1)
+                exists = con.execute(
+                    """
+                    SELECT COUNT(*) FROM information_schema.tables
+                    WHERE LOWER(table_schema) = LOWER(?) AND LOWER(table_name) = LOWER(?)
+                    """,
+                    [schema_name, table_name],
+                ).fetchone()[0]
+                if not exists:
+                    continue
+                cnt = int(
+                    con.execute(
+                        f"SELECT COUNT(*) FROM {tbl} WHERE {col} < (NOW() AT TIME ZONE 'UTC') - INTERVAL '{int(days)} days'"
+                    ).fetchone()[0]
+                )
+                if cnt > 0:
+                    con.execute(
+                        f"DELETE FROM {tbl} WHERE {col} < (NOW() AT TIME ZONE 'UTC') - INTERVAL '{int(days)} days'"
+                    )
+                deleted[f"duckdb.{tbl}"] = cnt
+
+    if sync_snowflake:
+        con = get_snowflake_connection()
+        try:
+            cur = con.cursor()
+            for tbl, col in targets:
+                try:
+                    cur.execute(
+                        f"DELETE FROM FLIGHT_TRACKER_DB.{tbl.upper()} "
+                        f"WHERE {col.upper()} < DATEADD('day', -{int(days)}, CURRENT_TIMESTAMP())"
+                    )
+                    deleted[f"snowflake.{tbl}"] = int(cur.rowcount or 0)
+                except Exception as exc:
+                    logger.warning("RETENTION: Bỏ qua %s trên Snowflake (%s).", tbl, exc)
+        finally:
+            con.close()
+
+    total_removed = sum(deleted.values())
+    if total_removed > 0:
+        logger.info("RETENTION (%dd): Đã dọn %d bản ghi cũ (%s).", days, total_removed, deleted)
+    return deleted
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     load_env_file()
     load_all_to_duckdb()
     if os.getenv("ENABLE_SNOWFLAKE_SYNC", "").lower() in {"1", "true", "yes"}:
         sync_to_snowflake()
+    prune_old_data(sync_snowflake=os.getenv("ENABLE_SNOWFLAKE_SYNC", "").lower() in {"1", "true", "yes"})

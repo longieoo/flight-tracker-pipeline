@@ -111,9 +111,21 @@ def _flight_rgba(row: pd.Series, alert_icaos: set[str], anom_icaos: set[str]) ->
     return [245, 158, 11, 220]
 
 
+def _allow_ui_pipeline_trigger(db_path: Path) -> bool:
+    """Chặn nút chạy subprocess trên Streamlit Cloud công khai; chỉ bật khi chạy local hoặc set ENABLE_UI_PIPELINE_TRIGGER=true."""
+    override = os.getenv("ENABLE_UI_PIPELINE_TRIGGER", "").strip().lower()
+    if override in {"1", "true", "yes"}:
+        return True
+    if override in {"0", "false", "no"}:
+        return False
+    if os.getenv("STREAMLIT_SHARING_MODE") or str(PROJECT_ROOT).startswith("/mount/src"):
+        return False
+    return db_path.is_file()
+
+
 def main() -> None:
     st.set_page_config(
-        page_title="Aviation Command Center - Modern Data Stack v3.5",
+        page_title="Aviation Command Center - Modern Data Stack v4.0",
         page_icon="✈️",
         layout="wide",
     )
@@ -137,21 +149,26 @@ def main() -> None:
 
         st.divider()
         st.header("⚡ Điều phối Pipeline")
-        sync_sf_btn = st.checkbox("Đồng bộ lên Snowflake Cloud khi cập nhật", value=False, disabled=not sf_available)
-        if st.button("🔄 Cập nhật Pipeline Live ngay", use_container_width=True, type="primary"):
-            cmd = [sys.executable, str(PROJECT_ROOT / "run_pipeline.py"), "--snapshots", "1", "--skip-dbt-test"]
-            if sync_sf_btn:
-                cmd.append("--sync-snowflake")
-            else:
-                cmd.append("--no-snowflake")
-            with st.spinner("Đang thu thập dữ liệu live, chạy dbt & Aviation AI..."):
-                proc = subprocess.run(cmd, cwd=str(PROJECT_ROOT), capture_output=True, text=True)
-            if proc.returncode == 0:
-                query_warehouse.clear()
-                st.success("Cập nhật thành công!")
-                st.rerun()
-            else:
-                st.error(f"Lỗi pipeline:\n{proc.stderr[-800:]}")
+        if _allow_ui_pipeline_trigger(db_path):
+            sync_sf_btn = st.checkbox("Đồng bộ lên Snowflake Cloud khi cập nhật", value=False, disabled=not sf_available)
+            if st.button("🔄 Cập nhật Pipeline Live ngay", use_container_width=True, type="primary"):
+                cmd = [sys.executable, str(PROJECT_ROOT / "run_pipeline.py"), "--snapshots", "1", "--skip-dbt-test"]
+                if sync_sf_btn:
+                    cmd.append("--sync-snowflake")
+                else:
+                    cmd.append("--no-snowflake")
+                with st.spinner("Đang thu thập dữ liệu live, chạy dbt & Aviation AI..."):
+                    proc = subprocess.run(cmd, cwd=str(PROJECT_ROOT), capture_output=True, text=True)
+                if proc.returncode == 0:
+                    query_warehouse.clear()
+                    st.success("Cập nhật thành công!")
+                    st.rerun()
+                else:
+                    st.error(f"Lỗi pipeline:\n{proc.stderr[-800:]}")
+        else:
+            st.info(
+                "Chế độ Read-Only Cloud Serving: dữ liệu được GitHub Actions Scheduled ELT tự động cập nhật mỗi 3 giờ lên Snowflake Cloud."
+            )
 
         st.divider()
         st.header("🗺️ Lớp Bản đồ Không gian")

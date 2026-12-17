@@ -34,28 +34,6 @@ live_sigmets AS (
         polygon_geojson,
         edges
     FROM {{ ref('stg_weather_sigmet') }}
-),
-
-fallback_zones AS (
-    SELECT
-        zone_id,
-        zone_name,
-        hazard_type,
-        severity,
-        min_alt_ft,
-        max_alt_ft,
-        description AS zone_description,
-        'seed_fallback' AS weather_source,
-        polygon_geojson,
-        NULL AS edges
-    FROM {{ ref('weather_hazard_zones') }}
-    WHERE NOT EXISTS (SELECT 1 FROM live_sigmets)
-),
-
-all_zones AS (
-    SELECT zone_id, zone_name, hazard_type, severity, min_alt_ft, max_alt_ft, zone_description, weather_source, polygon_geojson FROM live_sigmets
-    UNION ALL
-    SELECT zone_id, zone_name, hazard_type, severity, min_alt_ft, max_alt_ft, zone_description, weather_source, polygon_geojson FROM fallback_zones
 )
 
 {% if target.type == 'snowflake' %}
@@ -84,7 +62,7 @@ SELECT
     z.weather_source,
     z.zone_description
 FROM active_flights fl
-INNER JOIN all_zones z
+INNER JOIN live_sigmets z
     ON COALESCE(fl.altitude_feet, 0) BETWEEN z.min_alt_ft AND z.max_alt_ft
     AND TRY_TO_GEOGRAPHY(z.polygon_geojson) IS NOT NULL
     AND ST_INTERSECTS(
@@ -110,15 +88,6 @@ all_edges AS (
         CAST(json_extract_string(edge_obj, '$.lon2') AS DOUBLE) AS lon2,
         CAST(json_extract_string(edge_obj, '$.lat2') AS DOUBLE) AS lat2
     FROM live_edges
-    UNION ALL
-    SELECT
-        e.zone_id,
-        e.lon1,
-        e.lat1,
-        e.lon2,
-        e.lat2
-    FROM {{ ref('weather_hazard_edges') }} e
-    WHERE NOT EXISTS (SELECT 1 FROM live_sigmets)
 ),
 
 ray_crossings AS (
@@ -127,7 +96,7 @@ ray_crossings AS (
         z.zone_id,
         COUNT(*) AS crossing_count
     FROM active_flights fl
-    CROSS JOIN all_zones z
+    CROSS JOIN live_sigmets z
     INNER JOIN all_edges e ON z.zone_id = e.zone_id
     WHERE
         COALESCE(fl.altitude_feet, 0) BETWEEN z.min_alt_ft AND z.max_alt_ft
@@ -167,6 +136,6 @@ SELECT
     z.zone_description
 FROM ray_crossings rc
 INNER JOIN active_flights fl ON rc.icao24 = fl.icao24
-INNER JOIN all_zones z ON rc.zone_id = z.zone_id
+INNER JOIN live_sigmets z ON rc.zone_id = z.zone_id
 
 {% endif %}

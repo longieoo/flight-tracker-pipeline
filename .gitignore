@@ -1,7 +1,8 @@
 # dbt artifacts
 target/
 dbt_packages/
-logs/ 
+logs/
+.user.yml
 
 # Python cache & artifacts
 __pycache__/
@@ -11,12 +12,6 @@ __pycache__/
 .venv/
 venv/
 env/
-
-# Airflow specific
-airflow/logs/ 
-airflow/*.pid
-airflow/airflow-webserver.pid
-airflow/airflow-scheduler.pid
 
 # Secrets & Cache
 extractor/token.json

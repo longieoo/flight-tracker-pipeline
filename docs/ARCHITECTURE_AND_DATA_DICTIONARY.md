@@ -1,4 +1,4 @@
-# 📐 Kiến trúc Hệ thống & Data Dictionary (v3.5)
+# 📐 Kiến trúc Hệ thống & Data Dictionary (v4.0)
 
 Tài liệu tổng hợp kiến trúc end-to-end, Data Dictionary cho toàn bộ tầng **Bronze / Staging / Intermediate / Star Schema / Geospatial Marts / ML / Governance**, và bảng đối chiếu nâng cấp phục vụ bảo vệ đồ án / phỏng vấn Data Engineer.
 
@@ -37,11 +37,10 @@ flowchart LR
         STG --> SNAP
     end
 
-    subgraph SERVE["AI/ML, UI & CI/CD"]
+    subgraph SERVE["AI/ML, Serving & Automation"]
         ML["Aviation AI/ML<br/>Phase IsolationForest +<br/>GroupShuffleSplit ETA"]
-        UI["Streamlit 3D PyDeck (:8501)<br/>DuckDB ⇄ Snowflake"]
-        AF["Apache Airflow Celery (:8081)<br/>DockerOperator Pipeline"]
-        GH["GitHub Actions + Pages<br/>Ruff + Pytest + dbt Docs + Observability"]
+        UI["Streamlit Cloud / Local<br/>Read-Only Cloud Guard"]
+        GH["GitHub Actions (Every 3h)<br/>Live ELT + 30d Retention + Pages"]
     end
 
     SRC --> S3
@@ -54,8 +53,8 @@ flowchart LR
     DBT --> ML --> UI
     DK --> UI
     SF --> UI
-    AF -. orchestrates .-> LAKE
-    AF -. orchestrates .-> DBT
+    GH -. schedules & publishes .-> SRC
+    GH -. updates .-> SF
 ```
 
 ---
@@ -88,12 +87,12 @@ flowchart LR
 
 ---
 
-## 3. So sánh Tiến hóa Hệ thống (`v1.0` Tiểu luận gốc → `v3.5`)
+## 3. So sánh Tiến hóa Hệ thống (`v1.0` Tiểu luận gốc → `v4.0`)
 
-| Trục Đánh giá | Phiên bản gốc (`v1.0`) | Phiên bản Hoàn chỉnh (`v3.5`) |
+| Trục Đánh giá | Phiên bản gốc (`v1.0`) | Phiên bản Hoàn chỉnh (`v4.0`) |
 | :--- | :--- | :--- |
-| **Bảo mật & Secrets** | Hardcode AWS/Snowflake credentials trong source & Git history | Sạch 100% secrets, RSA Key-Pair Auth (`FLIGHT_TRACKER_ROLE`), `.gitignore` + pytest quét tự động |
-| **Lake & Ingestion** | Lưu JSON rời rạc, nạp lại trùng lặp, sai múi giờ | Hive Parquet/JSON, **LocalStack Community S3 → SQS**, SHA-256 `_INGESTION_MANIFEST`, chuẩn **UTC** tuyệt đối |
-| **dbt Architecture** | View phẳng đơn lẻ, demo route fallback che dữ liệu thiếu | **23 models** (Staging + Intermediate + Star Schema + Spatial + Observability), **SCD2**, **3 Model Contracts**, **55 tests (kèm dbt Unit Test)** |
-| **Thể hiện Cloud & Chi phí** | Phụ thuộc AWS/Snowflake dễ hết hạn | **Zero Vendor Lock-in ($0 forever trên DuckDB)** + **Snowflake Enterprise** (`Resource Monitor`, `Governance Tags`, `Dynamic Table`, `Uber H3`) |
-| **AI/ML, Serving & CI/CD** | Chưa có ML; DAG Airflow lỗi thiếu task & sai network | **Cloud-History ML** trên `SNOWFLAKE.TRANSFORMED.FCT_FLIGHT_STATES` (`4,346` đoạn quỹ đạo thật); **18 pytest (`85%` coverage)**; **Airflow Celery (`:8081`)**; **Scheduled ELT 3h + Auto-Published GitHub Pages + Live Streamlit Cloud** (`https://flight-tracker-pipeline.streamlit.app`) |
+| **Bảo mật & Secrets** | Hardcode AWS/Snowflake credentials trong source & Git history | Sạch 100% secrets, RSA Key-Pair Auth (`FLIGHT_TRACKER_ROLE`), Read-Only Cloud UI guard, `.gitignore` + pytest quét tự động |
+| **Lake & Retention** | Lưu JSON rời rạc, nạp lại trùng lặp, phình bảng không giới hạn | Hive Parquet/JSON, **LocalStack Community S3 → SQS**, SHA-256 `_INGESTION_MANIFEST`, chuẩn **UTC**, **Retention 30 ngày** (`prune_old_data`) |
+| **dbt Architecture** | View phẳng đơn lẻ, seed thời tiết giả & demo fallback | **23 models** (Staging + Intermediate + Star Schema + Spatial 100% Live SIGMET + Observability), **SCD2**, **3 Contracts**, **55 tests (kèm dbt Unit Test)** + **Source Freshness (`sources.json`)** |
+| **Cloud & Zero Lock-in** | Phụ thuộc AWS/Snowflake dễ hết hạn, nhồi Terraform/Docker thừa | **Zero Vendor Lock-in ($0 forever trên DuckDB)** + **Snowflake Enterprise** (`Resource Monitor`, `Governance Tags`, `Dynamic Table`, `Uber H3`); loại bỏ toàn bộ stack thừa |
+| **AI/ML, Serving & CI/CD** | Chưa có ML; phải chạy thủ công | **Cloud-History ML** trên `SNOWFLAKE.TRANSFORMED.FCT_FLIGHT_STATES` (`19,669` đoạn quỹ đạo, `R² 0.9665`); **17 pytest (`86%` coverage)**; **Scheduled ELT 3h + Auto-Published GitHub Pages + Live Streamlit Cloud** (`https://flight-tracker-pipeline.streamlit.app`) |

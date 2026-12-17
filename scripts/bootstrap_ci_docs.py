@@ -210,10 +210,25 @@ def main() -> None:
         env["DUCKDB_PATH"] = str(db_path)
         env["DATA_DIR"] = str(data_dir)
 
-        _run_dbt(["seed"], env)
         _run_dbt(["run"], env)
         _run_dbt(["snapshot"], env)
         _run_dbt(["test"], env)
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "dbt.cli.main",
+                "source",
+                "freshness",
+                "--profiles-dir",
+                ".",
+                "--target",
+                "local",
+            ],
+            cwd=str(DBT_DIR),
+            env=env,
+            check=False,
+        )
         _run_dbt(["docs", "generate"], env)
 
         dbt_target = DBT_DIR / "target"
